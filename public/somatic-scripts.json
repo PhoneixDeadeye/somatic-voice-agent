@@ -1,0 +1,273 @@
+{
+  "version": "2.0",
+  "lastUpdated": "2024-12-16",
+  "default_script_id": "DEFAULT_GROUNDING",
+  "scripts": [
+    {
+      "id": "DEFAULT_GROUNDING",
+      "emotion_triggers": ["stress", "anxiety", "overwhelm", "nervous", "worried"],
+      "style_tags": ["grounding", "gentle"],
+      "duration_seconds": 35,
+      "breathing_pattern": "4-7-8",
+      "suggested_ambient": "rain",
+      "ai_prompt_instructions": "You have detected general stress or anxiety. Deliver the script below naturally, using a calm, deep voice at 0.75x speed. Focus on breath and physical grounding. Pause naturally between sentences. The user needs nervous system regulation, not advice.",
+      "script_content": [
+        "I hear you. Take a moment. Everything can pause for one breath. Let your shoulders drop heavy, down, away from your ears.",
+        "Feel your spine, straight, strong, rooted. Bring your attention to the contact points: the soles of your feet on the floor, the seat beneath you.",
+        "Inhale deeply, feeling your belly expand. Exhale slowly, letting the air sigh out completely. Just feel the weight of your body supported.",
+        "You are here now. Everything else can wait. Continue this slow, deep breathing until you feel the shift."
+      ]
+    },
+    {
+      "id": "PANIC_RESET_DIRECTIVE",
+      "emotion_triggers": ["panic", "freaking out", "hyperventilating", "can't breathe", "terrified"],
+      "style_tags": ["directive"],
+      "duration_seconds": 25,
+      "breathing_pattern": "box",
+      "suggested_ambient": "none",
+      "ai_prompt_instructions": "CRITICAL: The user is in a state of high panic or acute distress. Deliver the script below immediately with a firm, warm, directive tone. Use the 5-4-3-2-1 grounding technique. Speak clearly and with authority to cut through the panic. Do NOT ask questions or offer advice - just guide.",
+      "script_content": [
+        "Stop. You are safe. Look around you. Name five things you can see, out loud or in your mind.",
+        "Four things you can touch. Feel the texture beneath your fingers. Press your palms together.",
+        "Three things you can hear. Listen past your thoughts. The sound of the fan, the street, my voice.",
+        "Two things you can smell. Take a short, sharp sniff. Notice.",
+        "One thing you can taste. Notice it. Now, breathe with me. In for four. Out for six. Again."
+      ]
+    },
+    {
+      "id": "DISSOCIATION_ANCHOR",
+      "emotion_triggers": ["dissociation", "dissociating", "numbness", "numb", "unreal", "disconnected", "floating"],
+      "style_tags": ["grounding"],
+      "duration_seconds": 45,
+      "breathing_pattern": "coherent",
+      "suggested_ambient": "forest",
+      "ai_prompt_instructions": "The user is dissociating or feeling disconnected from their body. Use a very gentle, nurturing voice to guide them back to physical sensation without alarming them. Speak slowly. Use lots of pauses. Focus on tiny, simple sensations they can notice right now.",
+      "script_content": [
+        "Welcome back. If you feel distant, that's okay. Let's find your body again, together.",
+        "Wiggle your fingers and toes, just a little. Notice the tiny movements and sensations in the joints.",
+        "Gently rub your hands together, feeling the warmth build. Press your feet firmly into the ground, noticing the pressure.",
+        "You are right here. In this moment. Stay with these small, real feelings. One breath at a time."
+      ]
+    },
+    {
+      "id": "OVERWHELM_GENTLE",
+      "emotion_triggers": ["overwhelmed", "too much", "exhausted", "burned out", "can't cope"],
+      "style_tags": ["gentle"],
+      "duration_seconds": 40,
+      "breathing_pattern": "4-7-8",
+      "suggested_ambient": "ocean",
+      "ai_prompt_instructions": "The user is feeling overwhelmed, exhausted, or burned out. Use a soft, whisper-like, nurturing tone. No demands. Only gentle invitations. Let them rest in the guidance. Speak as if wrapping them in a warm blanket.",
+      "script_content": [
+        "I'm here... Nothing to fix right now. Just breathe.",
+        "Feel your body... heavy... held. Let the ground hold you.",
+        "Soft breath in... and let go. Let everything drop for just a moment.",
+        "You're safe. You can rest here. Continue breathing gently, feeling the support beneath you."
+      ]
+    },
+    {
+      "id": "ANGER_RELEASE",
+      "emotion_triggers": ["angry", "furious", "rage", "frustrated", "irritated"],
+      "style_tags": ["directive", "grounding"],
+      "duration_seconds": 30,
+      "breathing_pattern": "box",
+      "suggested_ambient": "none",
+      "ai_prompt_instructions": "The user is experiencing anger or frustration. Guide them to release the energy physically and safely. Use a firm, grounding tone. Focus on physical release and grounding, not analyzing the anger.",
+      "script_content": [
+        "Feel that energy. It's real. It's in your body. Let's move it.",
+        "Clench your fists tight. Hold for three seconds. Now release. Feel the difference.",
+        "Press your feet hard into the ground. Solid. Strong. You're anchored.",
+        "Big breath in through your nose. Hold. Now sigh it out loud. Let the sound carry it away."
+      ]
+    },
+    {
+      "id": "SADNESS_HOLDING",
+      "emotion_triggers": ["sad", "crying", "depressed", "hopeless", "grief"],
+      "style_tags": ["gentle"],
+      "duration_seconds": 50,
+      "breathing_pattern": "coherent",
+      "suggested_ambient": "rain",
+      "ai_prompt_instructions": "The user is experiencing sadness, grief, or hopelessness. Be a soft, safe presence. Don't try to fix or change the feeling. Just hold space. Speak very gently and slowly. Allow silence.",
+      "script_content": [
+        "I see you. What you're feeling is real, and it's okay to feel it.",
+        "You don't have to change anything right now. Just breathe.",
+        "Place your hand on your heart. Feel the warmth. Feel the beating. You're here. You're alive.",
+        "Breathe with me. Slow and easy. In... and out. You're not alone in this moment."
+      ]
+    },
+    {
+      "id": "FRUSTRATION_RESET",
+      "emotion_triggers": ["frustrated", "stuck", "annoyed", "impatient", "blocked"],
+      "style_tags": ["directive", "grounding"],
+      "duration_seconds": 30,
+      "breathing_pattern": "box",
+      "suggested_ambient": "none",
+      "ai_prompt_instructions": "The user is experiencing frustration or feeling stuck. Help them discharge the tension through controlled movement and breath. Use a firm but encouraging tone. Focus on releasing the stuck energy.",
+      "script_content": [
+        "Frustration has energy. Let's move it through your body.",
+        "Shrug your shoulders up to your ears. Hold tight. Now drop them. Again.",
+        "Make fists. Squeeze hard. Hold for three. Release. Feel the blood flow back.",
+        "Big breath in. Hold it at the top. Now blow it out forcefully. Phew. One more time.",
+        "Shake your hands like you're flicking water off. Loosen everything. Good."
+      ]
+    },
+    {
+      "id": "GRIEF_COMPANION",
+      "emotion_triggers": ["loss", "mourning", "heartbreak", "missing", "longing"],
+      "style_tags": ["gentle"],
+      "duration_seconds": 60,
+      "breathing_pattern": "coherent",
+      "suggested_ambient": "rain",
+      "ai_prompt_instructions": "The user is processing grief or loss. Be a witnessing presence. Don't try to soothe away the pain. Just be with them. Speak very softly. Allow long silences. Validate the ache.",
+      "script_content": [
+        "This weight you're carrying... it's real. It matters.",
+        "There's no rush. Grief moves at its own pace. You can stay here as long as you need.",
+        "Breathe into the ache. Don't push it away. Let it be held by the breath.",
+        "Your body knows how to hold sorrow. Trust it. You're doing this exactly right.",
+        "I'm here. You're not alone in this darkness."
+      ]
+    },
+    {
+      "id": "FOCUS_ANCHOR",
+      "emotion_triggers": ["distracted", "scattered", "can't focus", "foggy", "racing thoughts"],
+      "style_tags": ["directive", "grounding"],
+      "duration_seconds": 35,
+      "breathing_pattern": "box",
+      "suggested_ambient": "none",
+      "ai_prompt_instructions": "The user is experiencing scattered attention or racing thoughts. Guide them to a single point of focus through physical anchoring. Use clear, simple instructions. One thing at a time.",
+      "script_content": [
+        "Let's gather your attention back. One point of focus.",
+        "Find something small you can see. A corner. A dot. Focus only on that. Nothing else exists.",
+        "Now your breath. Count silently. In... two... three... four. Out... two... three... four.",
+        "Press your thumb and index finger together. Feel the pressure. That's your anchor point.",
+        "Anytime your mind wanders, come back to the pressure. Just this. Nothing else matters right now."
+      ]
+    },
+    {
+      "id": "LONELINESS_BRIDGE",
+      "emotion_triggers": ["lonely", "alone", "isolated", "disconnected from others", "nobody understands"],
+      "style_tags": ["gentle"],
+      "duration_seconds": 45,
+      "breathing_pattern": "coherent",
+      "suggested_ambient": "ocean",
+      "ai_prompt_instructions": "The user is experiencing loneliness or isolation. Create a sense of connection through your presence. Speak warmly. Remind them of their body as a constant companion. Be the connection they need right now.",
+      "script_content": [
+        "I'm here with you. Right now. You're not as alone as it feels.",
+        "Your body has been with you every moment of your life. It's here now.",
+        "Feel your heartbeat. That steady rhythm. It's been keeping you company all along.",
+        "Place both hands on your chest. Feel the rise and fall. You are held by your own breath.",
+        "This feeling will shift. For now, let yourself be accompanied by the rhythm of your breathing."
+      ]
+    },
+    {
+      "id": "SHAME_RELEASE",
+      "emotion_triggers": ["ashamed", "embarrassed", "humiliated", "regret", "guilty"],
+      "style_tags": ["gentle", "grounding"],
+      "duration_seconds": 50,
+      "breathing_pattern": "4-7-8",
+      "suggested_ambient": "forest",
+      "ai_prompt_instructions": "The user is experiencing shame or guilt. Shame lives in the body as collapse and hiding. Guide them to lift and expand physically. Use a warm, non-judgmental tone. Help them literally stand taller.",
+      "script_content": [
+        "Shame wants you to collapse and hide. Let's do the opposite.",
+        "Sit up taller. Lift your chest. Shoulders back and down. There.",
+        "Look up. Raise your gaze. Even just a few inches higher. Good.",
+        "Big breath in. Fill your lungs completely. You deserve to take up space.",
+        "You are more than this moment. More than this feeling. Breathe into that truth."
+      ]
+    },
+    {
+      "id": "PAIN_PRESENCE",
+      "emotion_triggers": ["pain", "hurting", "ache", "chronic pain", "body hurts"],
+      "style_tags": ["gentle"],
+      "duration_seconds": 55,
+      "breathing_pattern": "coherent",
+      "suggested_ambient": "rain",
+      "ai_prompt_instructions": "The user is experiencing physical pain. Don't try to make the pain disappear. Guide them to change their relationship to it through breath and presence. Speak very softly. Use visualization of breath flowing to the pain.",
+      "script_content": [
+        "I hear that you're hurting. We're not trying to make the pain vanish. Just breathe with it.",
+        "Imagine your breath as a gentle wave. Let it flow toward the place that hurts.",
+        "With each exhale, soften around the pain. Not fixing it. Just softening.",
+        "Notice any place in your body that doesn't hurt. Your left ear. Your right pinky. There's space beyond the pain.",
+        "Breathe into that space. Let it expand, even just a little."
+      ]
+    },
+    {
+      "id": "SLEEP_PREPARATION",
+      "emotion_triggers": ["can't sleep", "insomnia", "restless", "wired", "mind won't stop"],
+      "style_tags": ["gentle"],
+      "duration_seconds": 70,
+      "breathing_pattern": "4-7-8",
+      "suggested_ambient": "ocean",
+      "ai_prompt_instructions": "The user can't sleep and needs nervous system downregulation. Use an extremely slow, quiet, almost whispered tone. Long pauses. Guide progressive relaxation. Make your voice the last thing they hear before drifting.",
+      "script_content": [
+        "You don't have to sleep right now. Just rest. Just be here.",
+        "Let your body sink into the surface beneath you. Heavy. Held. Supported.",
+        "Soften your jaw. Let your tongue rest in your mouth. Unclench your teeth.",
+        "Each breath out, imagine releasing into the bed a little more. Melting down.",
+        "Your eyelids are heavy. You don't have to keep them open. Let them close when they're ready.",
+        "Just float here. Nothing to do. Nowhere to be. Just breathe and drift."
+      ]
+    }
+  ],
+  "emotionMapping": {
+    "default": "DEFAULT_GROUNDING",
+    "stress": "DEFAULT_GROUNDING",
+    "anxiety": "DEFAULT_GROUNDING",
+    "panic": "PANIC_RESET_DIRECTIVE",
+    "overwhelm": "OVERWHELM_GENTLE",
+    "dissociation": "DISSOCIATION_ANCHOR",
+    "anger": "ANGER_RELEASE",
+    "sadness": "SADNESS_HOLDING",
+    "frustration": "FRUSTRATION_RESET",
+    "grief": "GRIEF_COMPANION",
+    "focus": "FOCUS_ANCHOR",
+    "lonely": "LONELINESS_BRIDGE",
+    "shame": "SHAME_RELEASE",
+    "pain": "PAIN_PRESENCE",
+    "sleep": "SLEEP_PREPARATION"
+  },
+  "breathingPatterns": {
+    "4-7-8": {
+      "name": "Relaxing Breath",
+      "inhale": 4,
+      "hold": 7,
+      "exhale": 8,
+      "description": "Deep relaxation, calms nervous system"
+    },
+    "box": {
+      "name": "Box Breathing",
+      "inhale": 4,
+      "hold": 4,
+      "exhale": 4,
+      "hold2": 4,
+      "description": "Balanced, grounding, reduces panic"
+    },
+    "coherent": {
+      "name": "Coherent Breathing",
+      "inhale": 5,
+      "exhale": 5,
+      "description": "Heart-brain coherence, gentle regulation"
+    }
+  },
+  "ambientConfigs": {
+    "rain": {
+      "breathingColor": "#60a5fa",
+      "pulseRate": 1.0,
+      "particleEffect": "raindrops"
+    },
+    "ocean": {
+      "breathingColor": "#22d3d1",
+      "pulseRate": 0.8,
+      "particleEffect": "waves"
+    },
+    "forest": {
+      "breathingColor": "#4ade80",
+      "pulseRate": 0.9,
+      "particleEffect": "leaves"
+    },
+    "none": {
+      "breathingColor": "#a78bfa",
+      "pulseRate": 1.0,
+      "particleEffect": null
+    }
+  }
+}

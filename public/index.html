@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="description"
+        content="Real-time AI voice agent for nervous system regulation. Instant somatic guidance for stress, anxiety, and panic.">
+    <meta name="theme-color" content="#7c3aed">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Soma">
+    <title>Soma — Calm Your Nervous System</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+
+    <!-- Stylesheets -->
+    <link rel="stylesheet" href="styles.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;1,400&family=Lora:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+        rel="stylesheet">
+
+    <!-- Favicon & Apple Touch Icons -->
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+    <link rel="icon"
+        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌿</text></svg>">
+    <link rel="apple-touch-icon"
+        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%237c3aed'/><circle cx='50' cy='50' r='30' fill='none' stroke='white' stroke-width='3' opacity='0.8'/></svg>">
+</head>
+
+<body>
+    <!-- Microphone Permission Pre-Check Modal -->
+    <div class="system-check-modal" id="systemCheckModal" style="display: none;">
+        <div class="system-check-card">
+            <div class="system-check-icon">🎙️</div>
+            <h2>System Check</h2>
+            <p>Let's make sure everything is working before we begin</p>
+
+            <div class="check-items">
+                <div class="check-item" id="micCheck">
+                    <div class="check-status">
+                        <div class="spinner"></div>
+                    </div>
+                    <div class="check-label">Microphone Access</div>
+                    <div class="check-message" id="micMessage">Checking...</div>
+                </div>
+
+                <div class="check-item" id="audioCheck">
+                    <div class="check-status">
+                        <div class="spinner"></div>
+                    </div>
+                    <div class="check-label">Audio Output</div>
+                    <div class="check-message" id="audioMessage">Checking...</div>
+                </div>
+
+                <div class="check-item" id="connectionCheck">
+                    <div class="check-status">
+                        <div class="spinner"></div>
+                    </div>
+                    <div class="check-label">Network Connection</div>
+                    <div class="check-message" id="connectionMessage">Checking...</div>
+                </div>
+            </div>
+
+            <button class="system-check-btn" id="systemCheckContinue" disabled>
+                Continue to Session
+            </button>
+
+            <div class="system-check-error" id="systemCheckError" style="display: none;">
+                <p>We encountered an issue. Please check your browser permissions and try again.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ambient Background with Color Breathing -->
+    <div class="ambient-bg" id="ambientBg">
+        <div class="gradient-orb orb-1"></div>
+        <div class="gradient-orb orb-2"></div>
+        <div class="gradient-orb orb-3"></div>
+        <div class="gradient-orb orb-4"></div>
+        <div class="color-breath-overlay" id="colorBreathOverlay"></div>
+        <div class="noise-overlay"></div>
+    </div>
+
+    <!-- Zen Mode Overlay -->
+    <div class="zen-mode-overlay" id="zenModeOverlay">
+        <div class="zen-breathing-circle" id="zenBreathingCircle">
+            <div class="zen-ring zen-ring-1"></div>
+            <div class="zen-ring zen-ring-2"></div>
+            <div class="zen-ring zen-ring-3"></div>
+            <div class="zen-center"></div>
+        </div>
+        <div class="zen-text" id="zenText">Breathe...</div>
+
+        <!-- Minimal controls - auto-hide after inactivity -->
+        <div class="zen-controls" id="zenControls">
+            <button class="zen-control-btn" id="zenAmbientBtn" title="Toggle ambient sound">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 18V5l12-2v13"></path>
+                    <circle cx="6" cy="18" r="3"></circle>
+                    <circle cx="18" cy="16" r="3"></circle>
+                </svg>
+            </button>
+            <input type="range" class="zen-volume-slider" id="zenVolumeSlider" min="0" max="100" value="30"
+                title="Volume">
+            <button class="zen-control-btn" id="zenDimmerBtn" title="Toggle dimmer">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="5"></circle>
+                </svg>
+            </button>
+        </div>
+
+        <button class="zen-exit-btn" id="zenExitBtn" aria-label="Exit zen mode">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+        </button>
+
+        <span class="zen-hint">Press Esc or Z to exit</span>
+    </div>
+
+    <!-- Post-Session Check-in Modal - Enhanced with Non-Judgmental Slider -->
+    <div class="checkin-modal" id="checkinModal">
+        <div class="checkin-card">
+            <div class="checkin-icon">🌿</div>
+            <h3>How does your body feel now?</h3>
+            <p>Move the slider to describe your experience</p>
+
+            <!-- Enhanced Non-Judgmental Mood Slider -->
+            <div class="checkin-slider-container">
+                <input type="range" class="checkin-slider" id="moodSlider" min="1" max="5" step="0.5" value="3">
+                <div class="slider-feedback">
+                    <span id="sliderEmoji">😌</span>
+                    <span id="sliderValue">Neutral</span>
+                </div>
+            </div>
+
+            <div class="checkin-labels">
+                <span>More Activated</span>
+                <span>Much Calmer</span>
+            </div>
+
+            <!-- Enhanced Session Summary (Tabular Format) -->
+            <div class="session-summary-table" id="sessionSummary">
+                <div class="summary-row">
+                    <span class="summary-label">Duration</span>
+                    <span class="summary-value" id="summaryDuration">--:--</span>
+                </div>
+                <div class="summary-row">
+                    <span class="summary-label">Style</span>
+                    <span class="summary-value" id="summaryStyle">Grounding</span>
+                </div>
+                <div class="summary-row">
+                    <span class="summary-label">Breathing</span>
+                    <span class="summary-value" id="summaryBreathing">4-7-8</span>
+                </div>
+                <div class="summary-row">
+                    <span class="summary-label">Script</span>
+                    <span class="summary-value" id="summaryScript">None</span>
+                </div>
+            </div>
+
+            <div class="checkin-actions">
+                <button class="checkin-submit" id="checkinSubmit">Save & Close</button>
+                <button class="checkin-skip" id="checkinSkip">Skip</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="app-container">
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <!-- Header -->
+            <header class="app-header">
+                <div class="logo">
+                    <span class="logo-icon">🌿</span>
+                    <div class="logo-text">
+                        <h1>Soma</h1>
+                        <span class="tagline">Calm your nervous system</span>
+                    </div>
+                </div>
+
+                <div class="header-right">
+                    <!-- Accessibility Menu Button -->
+                    <button class="header-icon-btn accessibility-menu-btn" id="accessibilityMenuBtn"
+                        title="Accessibility options" aria-label="Open accessibility menu" aria-expanded="false">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <circle cx="12" cy="12" r="4"></circle>
+                            <line x1="4.93" y1="4.93" x2="9.17" y2="9.17"></line>
+                            <line x1="14.83" y1="14.83" x2="19.07" y2="19.07"></line>
+                            <line x1="14.83" y1="9.17" x2="19.07" y2="4.93"></line>
+                            <line x1="14.83" y1="9.17" x2="18.36" y2="5.64"></line>
+                            <line x1="4.93" y1="19.07" x2="9.17" y2="14.83"></line>
+                        </svg>
+                    </button>
+
+                    <!-- Hamburger Menu for Secondary Controls (shows in Activation state) -->
+                    <button class="header-icon-btn hamburger-menu" id="hamburgerMenuBtn" title="Settings menu"
+                        aria-label="Open settings menu" aria-expanded="false">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <line x1="3" y1="6" x2="21" y2="6"></line>
+                            <line x1="3" y1="12" x2="21" y2="12"></line>
+                            <line x1="3" y1="18" x2="21" y2="18"></line>
+                        </svg>
+                    </button>
+
+                    <!-- Collapsed Menu Dropdown -->
+                    <div class="header-menu-dropdown" id="headerMenuDropdown">
+                        <button class="menu-item" id="menuPauseResume" style="display:none;">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <rect x="6" y="4" width="4" height="16"></rect>
+                                <rect x="14" y="4" width="4" height="16"></rect>
+                            </svg>
+                            <span>Pause Session</span>
+                            <kbd>P</kbd>
+                        </button>
+                        <button class="menu-item" id="menuExportSession" style="display:none;">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="7 10 12 15 17 10"></polyline>
+                                <line x1="12" y1="15" x2="12" y2="3"></line>
+                            </svg>
+                            <span>Export Session</span>
+                        </button>
+                        <div class="menu-divider" id="sessionDivider" style="display:none;"></div>
+                        <button class="menu-item" id="menuZenMode">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                                <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                                <line x1="15" y1="9" x2="15.01" y2="9"></line>
+                            </svg>
+                            <span>Zen Mode</span>
+                            <kbd>Z</kbd>
+                        </button>
+                        <button class="menu-item" id="menuDimmer">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="12" r="5"></circle>
+                            </svg>
+                            <span>Dimmer Mode</span>
+                            <kbd>D</kbd>
+                        </button>
+                        <button class="menu-item" id="menuAmbient">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M9 18V5l12-2v13"></path>
+                                <circle cx="6" cy="18" r="3"></circle>
+                                <circle cx="18" cy="16" r="3"></circle>
+                            </svg>
+                            <span>Ambient Sound</span>
+                            <kbd>A</kbd>
+                        </button>
+                        <div class="menu-divider"></div>
+                        <button class="menu-item" id="menuSettings">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="12" r="3"></circle>
+                                <path
+                                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
+                                </path>
+                            </svg>
+                            <span>Full Settings</span>
+                            <kbd>S</kbd>
+                        </button>
+                        <button class="menu-item" id="menuKeyboardHelp">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <rect x="2" y="4" width="20" height="16" rx="2" ry="2"></rect>
+                                <path d="M6 8h.001M10 8h.001M14 8h.001M18 8h.001M8 12h.001M12 12h.001M16 12h.001">
+                                </path>
+                                <path d="M7 16h10"></path>
+                            </svg>
+                            <span>Keyboard Shortcuts</span>
+                            <kbd>?</kbd>
+                        </button>
+                    </div>
+
+                    <!-- Session Controls (shown only during active session) -->
+                    <div class="session-controls" id="sessionControls" style="display: none;">
+                        <button class="header-icon-btn" id="zenModeBtn" title="Enter Zen Mode (Z)"
+                            aria-label="Enter fullscreen zen mode">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <path d="M12 6v6l4 2"></path>
+                            </svg>
+                        </button>
+                        <button class="header-icon-btn" id="ambientSoundBtn" title="Toggle ambient sounds (A)"
+                            aria-label="Toggle ambient sounds">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M9 18V5l12-2v13"></path>
+                                <circle cx="6" cy="18" r="3"></circle>
+                                <circle cx="18" cy="16" r="3"></circle>
+                            </svg>
+                        </button>
+                        <button class="header-icon-btn" id="dimmerModeBtn" title="Toggle dimmer mode (D)"
+                            aria-label="Toggle dimmer mode">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="12" r="5"></circle>
+                            </svg>
+                        </button>
+                        <div class="session-timer" id="sessionTimer">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <polyline points="12 6 12 12 16 14"></polyline>
+                            </svg>
+                            <span id="sessionTime">00:00</span>
+                        </div>
+                    </div>
+
+                    <!-- Connection Quality -->
+                    <div class="connection-quality" id="connectionQuality" style="display: none;"
+                        title="Connection quality">
+                        <div class="signal-bars">
+                            <div class="bar bar-1"></div>
+                            <div class="bar bar-2"></div>
+                            <div class="bar bar-3"></div>
+                            <div class="bar bar-4"></div>
+                        </div>
+                    </div>
+                    <div class="latency-badge" id="latencyBadge" style="display: none;">
+                        <span class="latency-dot"></span>
+                        <span class="latency-text" id="latency">--</span>
+                    </div>
+                    <div class="status-badge" id="statusIndicator" role="status" aria-live="polite">
+                        <span class="status-dot"></span>
+                        <span class="status-text">Ready</span>
+                        <span class="status-ring"></span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Hero Section with Main Action -->
+            <section class="hero-section">
+                <div class="visualization-container">
+                    <canvas id="visualizer"></canvas>
+
+                    <!-- Breathing Rings -->
+                    <div class="breath-animation" id="breathingGuide">
+                        <div class="breath-ring ring-1"></div>
+                        <div class="breath-ring ring-2"></div>
+                        <div class="breath-ring ring-3"></div>
+                        <div class="breath-ring ring-4"></div>
+                        <div class="center-glow"></div>
+                    </div>
+
+                    <!-- Main Action Button - Simplified CTA with pulsating animation -->
+                    <button class="main-button cta-button" id="talkButton" aria-label="Start voice session"
+                        aria-pressed="false" role="button">
+                        <div class="button-pulse-ring"></div>
+                        <div class="button-pulse-ring delay-1"></div>
+                        <div class="button-pulse-ring delay-2"></div>
+                        <div class="button-glow"></div>
+                        <div class="button-ripple"></div>
+                        <div class="button-inner">
+                            <svg class="mic-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path
+                                    d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
+                                <path
+                                    d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
+                            </svg>
+                            <svg class="stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <rect x="6" y="6" width="12" height="12" rx="2" />
+                            </svg>
+                        </div>
+                    </button>
+                </div>
+
+
+
+                <!-- Quick Phrase Buttons (hidden for cleaner UI) -->
+                <div class="quick-phrases" id="quickPhrases" role="group" aria-label="Quick phrases"
+                    style="display: none;">
+                    <button class="quick-phrase-btn" data-phrase="I'm feeling stressed and overwhelmed"
+                        aria-label="Say: I'm feeling stressed">
+                        <span class="phrase-icon">😰</span>
+                        <span class="phrase-text">I'm stressed</span>
+                    </button>
+                    <button class="quick-phrase-btn" data-phrase="Help me calm down, I'm anxious"
+                        aria-label="Say: Help me calm down">
+                        <span class="phrase-icon">🌊</span>
+                        <span class="phrase-text">Calm me down</span>
+                    </button>
+                    <button class="quick-phrase-btn" data-phrase="I need help breathing, I can't catch my breath"
+                        aria-label="Say: Help with breathing">
+                        <span class="phrase-icon">💨</span>
+                        <span class="phrase-text">Breathing help</span>
+                    </button>
+                    <button class="quick-phrase-btn emergency-btn"
+                        data-phrase="I'm panicking, guide me through the 5-4-3-2-1 grounding technique. Tell me to notice 5 things I see, 4 things I can touch, 3 things I hear, 2 things I smell, 1 thing I taste. Go slowly."
+                        aria-label="54321 Emergency Grounding">
+                        <span class="phrase-icon">🆘</span>
+                        <span class="phrase-text">54321 Ground</span>
+                    </button>
+                    <button class="quick-phrase-btn"
+                        data-phrase="Guide me through a full body scan from head to toe, helping me release tension in each area slowly"
+                        aria-label="Body scan">
+                        <span class="phrase-icon">🧘</span>
+                        <span class="phrase-text">Body scan</span>
+                    </button>
+                </div>
+
+                <!-- Ambient Sound Selector -->
+                <div class="ambient-sounds" id="ambientSounds" style="display: none;">
+                    <span class="ambient-label">Ambient:</span>
+                    <button class="ambient-btn active" data-sound="none">Off</button>
+                    <button class="ambient-btn" data-sound="rain">🌧️ Rain</button>
+                    <button class="ambient-btn" data-sound="ocean">🌊 Ocean</button>
+                    <button class="ambient-btn" data-sound="forest">🌲 Forest</button>
+                    <div class="ambient-volume">
+                        <input type="range" id="ambientVolume" min="0" max="100" value="30" aria-label="Ambient volume">
+                    </div>
+                </div>
+            </section>
+
+            <!-- Transcript Section -->
+            <section class="transcript-section" id="transcriptSection">
+                <div class="transcript-header">
+                    <div class="transcript-title">
+                        <div class="title-icon">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                            </svg>
+                        </div>
+                        <h2>Conversation</h2>
+                        <span class="message-count" id="messageCount"></span>
+                    </div>
+                    <div class="transcript-actions">
+                        <button class="icon-btn" id="expandTranscript" title="Expand conversation">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <polyline points="15 3 21 3 21 9"></polyline>
+                                <polyline points="9 21 3 21 3 15"></polyline>
+                                <line x1="21" y1="3" x2="14" y2="10"></line>
+                                <line x1="3" y1="21" x2="10" y2="14"></line>
+                            </svg>
+                        </button>
+                        <button class="icon-btn" id="clearTranscript" title="Clear conversation">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <polyline points="3 6 5 6 21 6"></polyline>
+                                <path
+                                    d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2">
+                                </path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="transcript-body" id="transcript">
+                    <div class="transcript-empty">
+                        <div class="empty-visual">
+                            <div class="empty-rings">
+                                <div class="empty-ring"></div>
+                                <div class="empty-ring"></div>
+                            </div>
+                            <div class="empty-icon">💭</div>
+                        </div>
+                        <p id="emptyPlaceholder" class="empty-placeholder">Silence is okay...</p>
+                        <span class="empty-hint">Start a session to begin your calming journey</span>
+
+                        <!-- Prompt moved here from hero section -->
+                        <div class="empty-prompt">
+                            <div class="prompt-icon">💬</div>
+                            <div class="prompt-content">
+                                <p>Try saying: <em>"I'm freaking out. I have too much to do."</em></p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="transcript-footer" id="transcriptFooter">
+                    <div class="typing-indicator" id="typingIndicator">
+                        <span class="typing-dot"></span>
+                        <span class="typing-dot"></span>
+                        <span class="typing-dot"></span>
+                        <span class="typing-text">Soma is responding...</span>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Settings Sidebar -->
+        <aside class="settings-sidebar" id="controlPanel">
+            <button class="sidebar-toggle" id="collapseBtn" aria-label="Toggle Settings">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+            </button>
+
+            <div class="sidebar-content">
+                <div class="sidebar-header">
+                    <h2>Settings</h2>
+                    <span class="sidebar-subtitle">Customize your experience</span>
+                </div>
+
+                <!-- Voice Selection -->
+                <div class="setting-card">
+                    <div class="setting-header">
+                        <span class="setting-icon">🎙️</span>
+                        <label>Voice</label>
+                    </div>
+                    <div class="voice-grid">
+                        <button class="voice-option active" data-voice="Puck">
+                            <span class="voice-name">Puck</span>
+                            <span class="voice-desc">Warm & Friendly</span>
+                            <button class="voice-preview-btn" data-voice="Puck" title="Preview voice"
+                                aria-label="Preview Puck voice">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M8 5v14l11-7z" />
+                                </svg>
+                            </button>
+                        </button>
+                        <button class="voice-option" data-voice="Charon">
+                            <span class="voice-name">Charon</span>
+                            <span class="voice-desc">Deep & Calm</span>
+                            <button class="voice-preview-btn" data-voice="Charon" title="Preview voice"
+                                aria-label="Preview Charon voice">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M8 5v14l11-7z" />
+                                </svg>
+                            </button>
+                        </button>
+                        <button class="voice-option" data-voice="Kore">
+                            <span class="voice-name">Kore</span>
+                            <span class="voice-desc">Soft & Gentle</span>
+                            <button class="voice-preview-btn" data-voice="Kore" title="Preview voice"
+                                aria-label="Preview Kore voice">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M8 5v14l11-7z" />
+                                </svg>
+                            </button>
+                        </button>
+                        <button class="voice-option" data-voice="Fenrir">
+                            <span class="voice-name">Fenrir</span>
+                            <span class="voice-desc">Strong & Grounding</span>
+                            <button class="voice-preview-btn" data-voice="Fenrir" title="Preview voice"
+                                aria-label="Preview Fenrir voice">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M8 5v14l11-7z" />
+                                </svg>
+                            </button>
+                        </button>
+                        <button class="voice-option" data-voice="Aoede">
+                            <span class="voice-name">Aoede</span>
+                            <span class="voice-desc">Musical & Soothing</span>
+                            <button class="voice-preview-btn" data-voice="Aoede" title="Preview voice"
+                                aria-label="Preview Aoede voice">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M8 5v14l11-7z" />
+                                </svg>
+                            </button>
+                        </button>
+                    </div>
+                    <!-- Hidden select for JS compatibility -->
+                    <select id="voiceSelect" style="display: none;">
+                        <option value="Puck">Puck</option>
+                        <option value="Charon">Charon</option>
+                        <option value="Kore">Kore</option>
+                        <option value="Fenrir">Fenrir</option>
+                        <option value="Aoede">Aoede</option>
+                    </select>
+                </div>
+
+                <!-- Language Selection -->
+                <div class="setting-card">
+                    <div class="setting-header">
+                        <span class="setting-icon">🌐</span>
+                        <label>Language</label>
+                    </div>
+                    <div class="language-options">
+                        <button class="language-option active" data-language="en">
+                            <span class="lang-flag">🇬🇧</span>
+                            <span class="lang-name">English</span>
+                        </button>
+                        <button class="language-option" data-language="hi">
+                            <span class="lang-flag">🇮🇳</span>
+                            <span class="lang-name">हिंदी</span>
+                        </button>
+                    </div>
+                    <!-- Hidden select for JS compatibility -->
+                    <select id="languageSelect" style="display: none;">
+                        <option value="en">English</option>
+                        <option value="hi">Hindi</option>
+                    </select>
+                </div>
+
+                <!-- Breathing Mode Selector (moved from center) -->
+                <div class="setting-card">
+                    <div class="setting-header">
+                        <span class="setting-icon">🫁</span>
+                        <label>Breathing Pattern</label>
+                    </div>
+                    <div class="breathing-modes" id="breathingModes" role="radiogroup" aria-label="Breathing technique">
+                        <button class="breathing-mode active" data-mode="478" role="radio" aria-checked="true">
+                            <span class="mode-icon">🌙</span>
+                            <span class="mode-pattern">4-7-8</span>
+                            <span class="mode-name">Relaxing</span>
+                        </button>
+                        <button class="breathing-mode" data-mode="box" role="radio" aria-checked="false">
+                            <span class="mode-icon">◻️</span>
+                            <span class="mode-pattern">4-4-4-4</span>
+                            <span class="mode-name">Box</span>
+                        </button>
+                        <button class="breathing-mode" data-mode="coherent" role="radio" aria-checked="false">
+                            <span class="mode-icon">〰️</span>
+                            <span class="mode-pattern">5-5</span>
+                            <span class="mode-name">Coherent</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Speed Control -->
+                <div class="setting-card">
+                    <div class="setting-header">
+                        <span class="setting-icon">⏱️</span>
+                        <label>Speaking Speed</label>
+                        <span class="setting-value" id="speedValue">0.85x</span>
+                    </div>
+                    <div class="slider-container">
+                        <input type="range" id="speedSlider" min="0.5" max="1.5" step="0.05" value="0.85">
+                        <div class="slider-labels">
+                            <span>Slower</span>
+                            <span>Faster</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Style Selection -->
+                <div class="setting-card">
+                    <div class="setting-header">
+                        <span class="setting-icon">✨</span>
+                        <label>Guidance Style</label>
+                    </div>
+                    <div class="style-tabs">
+                        <button class="style-tab style-chip active" data-style="grounding">
+                            <span class="tab-icon">🌱</span>
+                            <span class="tab-label">Grounding</span>
+                            <span class="tab-visual">🌳</span>
+                        </button>
+                        <button class="style-tab style-chip" data-style="directive">
+                            <span class="tab-icon">🎯</span>
+                            <span class="tab-label">Directive</span>
+                            <span class="tab-visual">🧭</span>
+                        </button>
+                        <button class="style-tab style-chip" data-style="gentle">
+                            <span class="tab-icon">🕊️</span>
+                            <span class="tab-label">Gentle</span>
+                            <span class="tab-visual">☁️</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Quick Actions -->
+                <div class="setting-card">
+                    <div class="setting-header">
+                        <span class="setting-icon">⚡</span>
+                        <label>Quick Actions</label>
+                    </div>
+                    <div class="quick-actions-grid">
+                        <button class="quick-btn" id="slower20">
+                            <span class="qb-icon">🐢</span>
+                            <span class="qb-text">Slower</span>
+                        </button>
+                        <button class="quick-btn" id="deeperVoice">
+                            <span class="qb-icon">🔊</span>
+                            <span class="qb-text">Deep Voice</span>
+                        </button>
+                        <button class="quick-btn" id="moreGrounding">
+                            <span class="qb-icon">🌿</span>
+                            <span class="qb-text">Ground</span>
+                        </button>
+                        <button class="quick-btn" id="resetAll">
+                            <span class="qb-icon">↺</span>
+                            <span class="qb-text">Reset</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Apply Button - Hidden (instant apply) -->
+                <div class="sidebar-footer" style="display: none;">
+                    <button class="apply-btn" id="applyChanges">
+                        <span>Apply Changes</span>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </aside>
+    </div>
+
+    <!-- Mobile Settings Button -->
+    <button class="mobile-settings-btn" id="mobileSettingsBtn">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+        </svg>
+    </button>
+
+    <!-- Error Modal -->
+    <div class="modal-overlay" id="errorModal">
+        <div class="modal-card">
+            <div class="modal-icon">⚠️</div>
+            <h3>Configuration Required</h3>
+            <p id="errorMessage">Please configure your API key to continue.</p>
+            <button class="modal-btn"
+                onclick="document.getElementById('errorModal').classList.remove('show', 'active')">
+                Got it
+            </button>
+        </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div class="toast-container">
+        <div class="toast" id="toast"></div>
+    </div>
+
+    <!-- Mobile Touch Hint -->
+    <div class="mobile-touch-hint" id="mobileTouchHint">
+        <div class="touch-hint-content">
+            <span>👆 Tap anywhere in Zen Mode to reveal controls</span>
+            <span>👉 Swipe left/right to change soundscapes</span>
+        </div>
+    </div>
+
+    <!-- Install PWA Prompt -->
+    <div class="pwa-install-prompt" id="pwaInstallPrompt">
+        <div class="pwa-content">
+            <span class="pwa-icon">📲</span>
+            <span class="pwa-text">Install for quick access during distress</span>
+        </div>
+        <button class="pwa-install-btn" id="pwaInstallBtn">Install</button>
+        <button class="pwa-dismiss-btn" id="pwaDismissBtn">✕</button>
+    </div>
+
+    <!-- Tooltip for Non-Chatbot Reminder -->
+    <div class="non-chatbot-tooltip" id="nonChatbotTooltip">
+        💡 This is NOT a chatbot. Speak your distress to trigger a somatic reset.
+        <button class="tooltip-dismiss" id="tooltipDismiss">Got it</button>
+    </div>
+
+    <!-- Visual Sync Particles Container -->
+    <canvas class="visual-sync-canvas" id="visualSyncCanvas"></canvas>
+
+    <!-- Accessibility Dropdown Menu -->
+    <div class="accessibility-dropdown" id="accessibilityDropdown">
+        <div class="accessibility-header">
+            <h3>Accessibility Options</h3>
+            <button class="close-accessibility-btn" id="closeAccessibilityBtn"
+                aria-label="Close accessibility menu">✕</button>
+        </div>
+
+        <div class="accessibility-option">
+            <div class="option-label">
+                <span>Theme</span>
+                <span class="option-desc">Visual appearance</span>
+            </div>
+            <div class="theme-toggle-group">
+                <button class="theme-toggle-btn active" data-theme="dark">🌙 Dark</button>
+                <button class="theme-toggle-btn" data-theme="light">☀️ Light</button>
+            </div>
+        </div>
+
+        <div class="accessibility-option">
+            <div class="option-label">
+                <span>Font Size</span>
+                <span class="option-desc">Text size</span>
+            </div>
+            <div class="font-size-controls">
+                <button class="font-btn" data-size="small">A</button>
+                <button class="font-btn active" data-size="medium">A</button>
+                <button class="font-btn" data-size="large">A</button>
+            </div>
+        </div>
+
+        <div class="accessibility-option">
+            <div class="option-label">
+                <span>High Contrast</span>
+                <span class="option-desc">Increase visibility</span>
+            </div>
+            <label class="toggle-switch">
+                <input type="checkbox" id="highContrastToggle">
+                <span class="toggle-slider"></span>
+            </label>
+        </div>
+
+        <div class="accessibility-option">
+            <div class="option-label">
+                <span>Reduce Motion</span>
+                <span class="option-desc">Minimize animations</span>
+            </div>
+            <label class="toggle-switch">
+                <input type="checkbox" id="reduceMotionToggle">
+                <span class="toggle-slider"></span>
+            </label>
+        </div>
+
+        <div class="accessibility-option">
+            <div class="option-label">
+                <span>Session Notifications</span>
+                <span class="option-desc">Alert at milestones</span>
+            </div>
+            <label class="toggle-switch">
+                <input type="checkbox" id="notificationsToggle">
+                <span class="toggle-slider"></span>
+            </label>
+        </div>
+    </div>
+
+    <!-- Quick Style Switcher (shown during session) -->
+    <div class="quick-style-switcher" id="quickStyleSwitcher" style="display: none;">
+        <button class="quick-style-btn" data-style="grounding" title="Switch to Grounding">
+            <span>🌱</span>
+        </button>
+        <button class="quick-style-btn" data-style="directive" title="Switch to Directive">
+            <span>🎯</span>
+        </button>
+        <button class="quick-style-btn" data-style="gentle" title="Switch to Gentle">
+            <span>🕊️</span>
+        </button>
+    </div>
+
+    <!-- Chime Transition Indicator (hidden by default) -->
+    <div class="chime-indicator" id="chimeIndicator" style="display: none;">
+        <div class="chime-ring"></div>
+        <div class="chime-icon">🔔</div>
+    </div>
+
+    <script src="app.js?v=4.0"></script>
+</body>
+
+</html>
