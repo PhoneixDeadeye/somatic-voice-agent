@@ -33,16 +33,16 @@ class SomaticVoiceAgent {
         this.vadWorker = null;
         this.isUserSpeaking = false;
         this.speechProb = 0;
-        this.vadThreshold = 0.5; // Tuned for Silero
+        this.vadThreshold = 0.3; // Tuned for Silero
 
 
         // Configuration - Optimized for calm, grounded response
         this.config = {
-            voice: 'Aoede',       // Female, soothing voice
             speed: 1.0,           // Normal speaking speed
             style: 'grounding',
             temperature: 0.3,     // Lower = faster, more consistent
-            language: 'en'        // Language: 'en' for English, 'hi' for Hindi
+            language: 'en',       // Language: 'en' for English, 'hi' for Hindi
+            gender: 'male'        // Voice gender: 'male' or 'female'
         };
 
         this.systemPrompt = '';
@@ -62,8 +62,8 @@ class SomaticVoiceAgent {
         this.latencyHistory = [];
         this.connectionQuality = 'good';
 
-        // Breathing mode
-        this.breathingMode = '478'; // 478, box, coherent
+        // Breathing mode - coherent (Calm) is default for dysregulated users
+        this.breathingMode = 'coherent'; // 478, box, coherent
 
         // Transcript state
         this.currentAgentEntry = null;
@@ -128,12 +128,34 @@ class SomaticVoiceAgent {
     }
 
     // Initialize ambient sound URLs (royalty-free)
+    // Initialize ambient sound tracks (Mixer support)
     initAmbientSounds() {
-        this.ambientSounds = {
+        const soundUrls = {
             rain: 'https://cdn.freesound.org/previews/531/531947_4921277-lq.mp3',
             ocean: 'https://cdn.freesound.org/previews/527/527409_2524977-lq.mp3',
             forest: 'https://cdn.freesound.org/previews/587/587560_5674468-lq.mp3'
         };
+
+        this.ambientTracks = {};
+
+        Object.keys(soundUrls).forEach(key => {
+            const audio = new Audio(soundUrls[key]);
+            audio.loop = true;
+            audio.volume = 0; // Start silent
+            this.ambientTracks[key] = audio;
+        });
+    }
+
+    // Haptic interaction feedback
+    triggerHaptic(pattern = 'light') {
+        if (!navigator.vibrate) return;
+
+        switch (pattern) {
+            case 'light': navigator.vibrate(10); break;
+            case 'medium': navigator.vibrate(40); break; // On mic tap
+            case 'success': navigator.vibrate([20, 50, 20]); break; // Checkmark
+            case 'error': navigator.vibrate([50, 100, 50, 100]); break;
+        }
     }
 
     // Initialize accessibility aria-live region
@@ -207,11 +229,11 @@ class SomaticVoiceAgent {
 
     applySettings() {
         // Apply theme
-        document.body.classList.toggle('light-theme', this.settings.theme === 'light');
+        document.body.classList.toggle('light-mode', this.settings.theme === 'light');
 
         // Apply font size
-        document.body.classList.remove('font-small', 'font-medium', 'font-large');
-        document.body.classList.add(`font-${this.settings.fontSize}`);
+        document.documentElement.classList.remove('text-small', 'text-medium', 'text-large');
+        document.documentElement.classList.add(`text-${this.settings.fontSize}`);
 
         // Apply high contrast
         document.body.classList.toggle('high-contrast', this.settings.highContrast);
@@ -267,9 +289,6 @@ class SomaticVoiceAgent {
         // Initialize PWA
         this.initPWA();
 
-        // Initialize Audio Pipeline (VAD + Worklet)
-        this.initAudioPipeline();
-
         // Initialize visual sync canvas
         this.initVisualSync();
 
@@ -281,6 +300,10 @@ class SomaticVoiceAgent {
 
         // Show keyboard shortcut hint after delay (desktop only)
         setTimeout(() => this.showKeyboardHint(), 5000);
+
+        // Sync accessibility UI with saved settings
+        // Initialize accessibility features
+        this.initAccessibility();
 
         console.log('✅ Initialization complete');
     }
@@ -329,15 +352,17 @@ class SomaticVoiceAgent {
     }
 
     async runSystemCheck() {
-        const modal = document.getElementById('systemCheckModal');
+        const modal = document.getElementById('systemCheckOverlay');
         const continueBtn = document.getElementById('systemCheckContinue');
         const errorDiv = document.getElementById('systemCheckError');
 
         if (!modal) return; // Modal not in DOM
 
-        modal.style.display = 'flex';
+        modal.classList.remove('hidden');
 
-        let allChecksPassed = true;
+        let micPassed = false;
+        let audioPassed = false;
+        let networkPassed = false;
 
         // Check 1: Microphone Access
         const micCheck = document.getElementById('micCheck');
@@ -347,68 +372,80 @@ class SomaticVoiceAgent {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             stream.getTracks().forEach(track => track.stop());
 
-            micCheck.classList.add('success');
-            micCheck.querySelector('.spinner').style.display = 'none';
-            micMessage.textContent = 'Permission granted';
+            micCheck?.classList.add('success');
+            if (micCheck?.querySelector('.spinner')) micCheck.querySelector('.spinner').style.display = 'none';
+            if (micMessage) micMessage.textContent = 'Permission granted';
+            micPassed = true;
             this.announceToScreenReader('Microphone access granted');
         } catch (error) {
-            micCheck.classList.add('error');
-            micCheck.querySelector('.spinner').style.display = 'none';
-            micMessage.textContent = 'Permission denied - click to allow';
-            allChecksPassed = false;
+            micCheck?.classList.add('error');
+            if (micCheck?.querySelector('.spinner')) micCheck.querySelector('.spinner').style.display = 'none';
+            if (micMessage) micMessage.textContent = 'Permission denied - click to allow';
             this.announceToScreenReader('Microphone access denied');
         }
 
-        // Check 2: Audio Output
+        // Check 2: Audio Output (with promise)
         const audioCheck = document.getElementById('audioCheck');
         const audioMessage = document.getElementById('audioMessage');
 
-        setTimeout(() => {
-            if (typeof AudioContext !== 'undefined' || typeof webkitAudioContext !== 'undefined') {
-                audioCheck.classList.add('success');
-                audioCheck.querySelector('.spinner').style.display = 'none';
-                audioMessage.textContent = 'Ready';
-            } else {
-                audioCheck.classList.add('error');
-                audioCheck.querySelector('.spinner').style.display = 'none';
-                audioMessage.textContent = 'Not supported';
-                allChecksPassed = false;
-            }
-        }, 500);
+        await new Promise(resolve => {
+            setTimeout(() => {
+                if (typeof AudioContext !== 'undefined' || typeof webkitAudioContext !== 'undefined') {
+                    audioCheck?.classList.add('success');
+                    if (audioCheck?.querySelector('.spinner')) audioCheck.querySelector('.spinner').style.display = 'none';
+                    if (audioMessage) audioMessage.textContent = 'Ready';
+                    audioPassed = true;
+                } else {
+                    audioCheck?.classList.add('error');
+                    if (audioCheck?.querySelector('.spinner')) audioCheck.querySelector('.spinner').style.display = 'none';
+                    if (audioMessage) audioMessage.textContent = 'Not supported';
+                }
+                resolve();
+            }, 500);
+        });
 
-        // Check 3: Network Connection
+        // Check 3: Network Connection (with promise)
         const connectionCheck = document.getElementById('connectionCheck');
         const connectionMessage = document.getElementById('connectionMessage');
 
-        setTimeout(() => {
-            if (navigator.onLine) {
-                connectionCheck.classList.add('success');
-                connectionCheck.querySelector('.spinner').style.display = 'none';
-                connectionMessage.textContent = 'Connected';
-            } else {
-                connectionCheck.classList.add('error');
-                connectionCheck.querySelector('.spinner').style.display = 'none';
-                connectionMessage.textContent = 'Offline';
-                allChecksPassed = false;
-            }
-
-            // Enable continue button if all checks passed
+        await new Promise(resolve => {
             setTimeout(() => {
-                if (allChecksPassed) {
-                    continueBtn.disabled = false;
-                    this.micPermissionChecked = true;
-                    this.announceToScreenReader('System check passed - ready to continue');
+                if (navigator.onLine) {
+                    connectionCheck?.classList.add('success');
+                    if (connectionCheck?.querySelector('.spinner')) connectionCheck.querySelector('.spinner').style.display = 'none';
+                    if (connectionMessage) connectionMessage.textContent = 'Connected';
+                    networkPassed = true;
                 } else {
-                    errorDiv.style.display = 'block';
-                    this.announceToScreenReader('System check failed - please check permissions');
+                    connectionCheck?.classList.add('error');
+                    if (connectionCheck?.querySelector('.spinner')) connectionCheck.querySelector('.spinner').style.display = 'none';
+                    if (connectionMessage) connectionMessage.textContent = 'Offline';
                 }
+                resolve();
             }, 500);
-        }, 1000);
+        });
 
-        // Continue button handler
-        continueBtn.addEventListener('click', () => {
-            modal.style.display = 'none';
-            this.showToast('✅ System check complete!');
+        // Final check - enable continue button if all passed
+        const allChecksPassed = micPassed && audioPassed && networkPassed;
+        console.log('System check results:', { micPassed, audioPassed, networkPassed, allChecksPassed });
+
+        if (allChecksPassed) {
+            if (continueBtn) continueBtn.disabled = false;
+            this.micPermissionChecked = true;
+            this.announceToScreenReader('System check passed - ready to continue');
+        } else {
+            // Still enable continue even if some checks fail (user can proceed)
+            if (continueBtn) continueBtn.disabled = false;
+            if (errorDiv) errorDiv.style.display = 'block';
+            this.announceToScreenReader('System check had issues - you may still continue');
+        }
+
+        // Wait for user to click continue
+        return new Promise(resolve => {
+            continueBtn?.addEventListener('click', () => {
+                modal.classList.add('hidden');
+                this.showToast('✅ System check complete!');
+                resolve();
+            });
         });
     }
 
@@ -599,12 +636,9 @@ class SomaticVoiceAgent {
             const response = await fetch('/api/config');
             const data = await response.json();
 
-            if (!data.hasApiKey) {
-                this.showError('Please add your Gemini API key to the .env file');
-                return;
-            }
+            // Note: ElevenLabs uses a public agent - no API key needed on backend
+            // The agent ID is hardcoded in connect() method
 
-            this.apiKey = data.apiKey;
             this.config = { ...this.config, ...data.config };
             this.systemPrompt = data.systemPrompt;
             this.systemPrompts = data.systemPrompts || {};  // Cache all prompts
@@ -625,9 +659,6 @@ class SomaticVoiceAgent {
     }
 
     syncUIWithConfig() {
-        if (this.voiceSelect) {
-            this.voiceSelect.value = this.config.voice;
-        }
         if (this.speedSlider) {
             this.speedSlider.value = this.config.speed;
         }
@@ -641,19 +672,34 @@ class SomaticVoiceAgent {
             this.tempValue.textContent = this.config.temperature;
         }
 
+        // Initialize Ambient Mixer UI
+        if (this.config.ambientVolumes) {
+            Object.entries(this.config.ambientVolumes).forEach(([sound, vol]) => {
+                const input = document.querySelector(`.track-volume[data-sound="${sound}"]`);
+                if (input) {
+                    input.value = vol * 100;
+                    this.updateTrackVolume(sound, vol);
+                }
+            });
+        }
+
         // Update style buttons
         this.styleButtons.forEach(btn => {
             btn.classList.toggle('active', btn.dataset.style === this.config.style);
         });
 
-        // Update voice option buttons
-        document.querySelectorAll('.voice-option').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.voice === this.config.voice);
+        // Update gender option buttons
+        document.querySelectorAll('.gender-option').forEach(btn => {
+            const isActive = btn.dataset.gender === this.config.gender;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
         });
 
         // Update language option buttons
         document.querySelectorAll('.language-option').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.language === this.config.language);
+            const isActive = btn.dataset.language === this.config.language;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
         });
 
         // Update speed slider fill
@@ -668,26 +714,26 @@ class SomaticVoiceAgent {
             const min = parseFloat(this.speedSlider.min);
             const max = parseFloat(this.speedSlider.max);
             const val = parseFloat(this.speedSlider.value);
-            const percentage = ((val - min) / (max - min)) * 100;
+            const percent = ((val - min) / (max - min)) * 100;
 
-            // Add class and set CSS custom property for fill
-            this.speedSlider.classList.add('has-fill');
-            this.speedSlider.style.setProperty('--fill-percent', `${percentage}%`);
+            // Apply dynamic gradient via CSS variable
+            this.speedSlider.classList.add('styled');
+            this.speedSlider.style.removeProperty('background'); // Remove inline background to let CSS take over
+            this.speedSlider.style.setProperty('--progress', `${percent}%`);
 
-            // Also update old fill element if exists
             if (this.speedFill) {
-                this.speedFill.style.width = `${percentage}%`;
+                this.speedFill.style.width = `${percent}%`;
             }
         }
 
-        // Update any other range inputs with fill
-        document.querySelectorAll('input[type="range"]').forEach(slider => {
+        // Update any other range inputs with simple fill (generic fallback)
+        document.querySelectorAll('input[type="range"]:not(#speedSlider)').forEach(slider => {
             const min = parseFloat(slider.min) || 0;
             const max = parseFloat(slider.max) || 100;
             const val = parseFloat(slider.value);
             const percentage = ((val - min) / (max - min)) * 100;
             slider.classList.add('has-fill');
-            slider.style.setProperty('--fill-percent', `${percentage}%`);
+            slider.style.setProperty('--slider-progress', `${percentage}%`);
         });
     }
 
@@ -723,7 +769,51 @@ class SomaticVoiceAgent {
         // Main talk button with ripple effect
         this.talkButton.addEventListener('click', () => {
             this.triggerButtonRipple();
+            this.triggerHaptic('medium');
+
+            // Show checkmark visual feedback (CSS handled)
+            this.talkButton.classList.add('tapped');
+            setTimeout(() => this.talkButton.classList.remove('tapped'), 1500);
+
             this.toggleSession();
+        });
+
+        // Pull-to-refresh logic for Transcript (Mobile)
+        const transcriptSection = document.getElementById('transcriptSection');
+        let touchStartY = 0;
+        let p2rTriggered = false;
+
+        if (transcriptSection) {
+            transcriptSection.addEventListener('touchstart', (e) => {
+                const scrollTop = this.transcript.scrollTop;
+                if (scrollTop === 0) {
+                    touchStartY = e.touches[0].clientY;
+                    p2rTriggered = false;
+                }
+            }, { passive: true });
+
+            transcriptSection.addEventListener('touchmove', (e) => {
+                const scrollTop = this.transcript.scrollTop;
+                const touchY = e.touches[0].clientY;
+                const diff = touchY - touchStartY;
+
+                if (scrollTop === 0 && diff > 100 && !p2rTriggered) {
+                    // Trigger refresh (Clear transcript)
+                    p2rTriggered = true;
+                    this.triggerHaptic('success');
+                    this.clearTranscript();
+                    this.showToast('Transcript cleared');
+                }
+            }, { passive: true });
+        }
+
+        // Ambient Volume Sliders (Mixer)
+        document.querySelectorAll('.track-volume').forEach(slider => {
+            slider.addEventListener('input', (e) => {
+                const sound = e.target.dataset.sound;
+                const volume = parseFloat(e.target.value) / 100;
+                this.updateTrackVolume(sound, volume);
+            });
         });
 
         // Voice selection - stop current audio when changing voice
@@ -750,7 +840,7 @@ class SomaticVoiceAgent {
             this.speedSlider.addEventListener('input', (e) => {
                 this.config.speed = parseFloat(e.target.value);
                 if (this.speedValue) {
-                    this.speedValue.textContent = `${this.config.speed.toFixed(2)}x`;
+                    this.speedValue.textContent = `${this.config.speed.toFixed(1)}x`;
                 }
                 this.updateSliderFill();
                 this.updateConfigDisplay();
@@ -815,6 +905,32 @@ class SomaticVoiceAgent {
             });
         });
 
+        // Gender option buttons
+        document.querySelectorAll('.gender-option').forEach(btn => {
+            btn.addEventListener('click', () => {
+                // Update UI state
+                document.querySelectorAll('.gender-option').forEach(b => {
+                    b.classList.remove('active');
+                    b.setAttribute('aria-checked', 'false');
+                });
+                btn.classList.add('active');
+                btn.setAttribute('aria-checked', 'true');
+
+                // Update config
+                this.config.gender = btn.dataset.gender;
+                this.updateConfigDisplay();
+
+                // Notify user
+                const genderName = this.config.gender === 'female' ? 'Female' : 'Male';
+                this.showToast(`👤 Voice gender set to ${genderName}`);
+
+                // If connected, show restart hint (agent cannot be changed mid-session)
+                if (this.isConnected) {
+                    this.showToast('Restart session to apply gender change', 'info');
+                }
+            });
+        });
+
         // Quick adjustment buttons
         document.getElementById('slower20')?.addEventListener('click', () => {
             this.config.speed = Math.max(0.5, this.config.speed - 0.17);
@@ -847,10 +963,11 @@ class SomaticVoiceAgent {
 
         document.getElementById('resetAll')?.addEventListener('click', () => {
             this.config = {
-                voice: 'Puck',
                 speed: 0.85,
                 style: 'grounding',
-                temperature: 0.7
+                temperature: 0.7,
+                language: 'en',
+                gender: 'male'
             };
             this.syncUIWithConfig();
             this.applyChangesLive();
@@ -985,17 +1102,19 @@ class SomaticVoiceAgent {
             });
         });
 
-        // Breathing mode selection
-        document.querySelectorAll('.breathing-mode').forEach(btn => {
+        // Breathing intent selector (Sleep/Focus/Calm)
+        document.querySelectorAll('.intent-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                document.querySelectorAll('.breathing-mode').forEach(b => {
+                document.querySelectorAll('.intent-btn').forEach(b => {
                     b.classList.remove('active');
                     b.setAttribute('aria-checked', 'false');
                 });
                 btn.classList.add('active');
                 btn.setAttribute('aria-checked', 'true');
                 this.breathingMode = btn.dataset.mode;
-                this.showToast(`Breathing: ${btn.querySelector('.mode-name').textContent}`);
+
+                const intentName = btn.querySelector('.intent-name').textContent;
+                this.showToast(`🌬️ ${intentName} breathing selected`);
 
                 // Update breathing animation if active
                 if (this.isConnected) {
@@ -1090,20 +1209,22 @@ class SomaticVoiceAgent {
         if (accessibilityBtn && accessibilityDropdown) {
             accessibilityBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const isOpen = accessibilityDropdown.classList.contains('show');
-                accessibilityDropdown.classList.toggle('show', !isOpen);
+                const isOpen = accessibilityDropdown.classList.contains('active');
+                accessibilityDropdown.classList.toggle('active', !isOpen);
                 accessibilityBtn.setAttribute('aria-expanded', !isOpen);
             });
 
             document.getElementById('closeAccessibilityBtn')?.addEventListener('click', () => {
-                accessibilityDropdown.classList.remove('show');
+                accessibilityDropdown.classList.remove('active');
                 accessibilityBtn.setAttribute('aria-expanded', 'false');
             });
 
             // Close when clicking outside
             document.addEventListener('click', (e) => {
-                if (!accessibilityBtn.contains(e.target) && !accessibilityDropdown.contains(e.target)) {
-                    accessibilityDropdown.classList.remove('show');
+                if (accessibilityDropdown.classList.contains('active') &&
+                    !accessibilityDropdown.contains(e.target) &&
+                    !accessibilityBtn.contains(e.target)) {
+                    accessibilityDropdown.classList.remove('active');
                     accessibilityBtn.setAttribute('aria-expanded', 'false');
                 }
             });
@@ -1253,6 +1374,38 @@ class SomaticVoiceAgent {
             this.hideCheckinModal();
             this.showToast('🙏 Thank you for your feedback');
         });
+
+        // Setup accessibility listeners
+        this.setupAccessibilityListeners();
+
+        // Initialize Scroll-to-top logic
+        const transcript = this.transcript;
+        const scrollBtn = document.getElementById('scrollToTop');
+        if (transcript && scrollBtn) {
+            transcript.addEventListener('scroll', () => {
+                this.isUserScrolling = true;
+                clearTimeout(this.scrollTimeout);
+                this.scrollTimeout = setTimeout(() => {
+                    this.isUserScrolling = false;
+                }, 3000); // Resume auto-scroll after 3s
+
+                if (transcript.scrollTop > 300) {
+                    scrollBtn.style.display = 'flex';
+                } else {
+                    scrollBtn.style.display = 'none';
+                }
+            });
+
+            scrollBtn.addEventListener('click', () => {
+                transcript.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+        }
+
+        // Initialize Pause Session Button
+        const pauseBtn = document.getElementById('pauseSession');
+        if (pauseBtn) {
+            pauseBtn.addEventListener('click', () => this.togglePauseResume());
+        }
     }
 
     // ============================================================================
@@ -1317,6 +1470,7 @@ class SomaticVoiceAgent {
             console.log('🧘 Zen Mode deactivated');
         }
     }
+
 
     // Zen Mode mobile gesture support (swipe down or single tap to reveal controls)
     initZenMobileGestures() {
@@ -1621,7 +1775,6 @@ class SomaticVoiceAgent {
 
         const summaryDuration = document.getElementById('summaryDuration');
         const summaryStyle = document.getElementById('summaryStyle');
-        const summaryBreathing = document.getElementById('summaryBreathing');
         const summaryScript = document.getElementById('summaryScript');
 
         if (summaryDuration) {
@@ -1630,9 +1783,6 @@ class SomaticVoiceAgent {
         if (summaryStyle) {
             const styleNames = { grounding: 'Grounding', directive: 'Directive', gentle: 'Gentle' };
             summaryStyle.textContent = styleNames[this.config.style] || 'Grounding';
-        }
-        if (summaryBreathing) {
-            summaryBreathing.textContent = this.breathingPattern || '4-7-8';
         }
         if (summaryScript) {
             summaryScript.textContent = this.currentSessionScriptId || 'None';
@@ -1952,28 +2102,28 @@ class SomaticVoiceAgent {
         this.updateConfigDisplay();
     }
 
-    // Breathing Animation - supports multiple modes
+    // Breathing Animation - controls ring scale based on selected pattern
     startBreathingAnimation() {
         if (this.breathingGuide) {
             this.breathingGuide.classList.add('breathing-active');
         }
 
-        // Define breathing patterns
+        // Define breathing patterns with phase types
         const breathingPatterns = {
             '478': [
-                { label: 'Inhale', duration: 4000 },
-                { label: 'Hold', duration: 7000 },
-                { label: 'Exhale', duration: 8000 }
+                { label: 'Inhale', duration: 4000, phase: 'inhale' },
+                { label: 'Hold', duration: 7000, phase: 'hold' },
+                { label: 'Exhale', duration: 8000, phase: 'exhale' }
             ],
             'box': [
-                { label: 'Inhale', duration: 4000 },
-                { label: 'Hold', duration: 4000 },
-                { label: 'Exhale', duration: 4000 },
-                { label: 'Hold', duration: 4000 }
+                { label: 'Inhale', duration: 4000, phase: 'inhale' },
+                { label: 'Hold', duration: 4000, phase: 'hold' },
+                { label: 'Exhale', duration: 4000, phase: 'exhale' },
+                { label: 'Hold', duration: 4000, phase: 'hold' }
             ],
             'coherent': [
-                { label: 'Inhale', duration: 5000 },
-                { label: 'Exhale', duration: 5000 }
+                { label: 'Inhale', duration: 5000, phase: 'inhale' },
+                { label: 'Exhale', duration: 5000, phase: 'exhale' }
             ]
         };
 
@@ -1984,13 +2134,44 @@ class SomaticVoiceAgent {
             if (!this.isConnected) return;
 
             const phase = phases[phaseIndex];
-            const phaseLabel = this.breathText?.querySelector('.phase-label');
-            if (phaseLabel) {
-                phaseLabel.textContent = phase.label;
+
+            // Set transition duration as CSS custom property
+            document.documentElement.style.setProperty('--breath-phase-duration', `${phase.duration}ms`);
+
+            // Remove all phase classes
+            this.breathingGuide?.classList.remove('breath-inhale', 'breath-hold', 'breath-exhale');
+
+            // Add current phase class for ring animation
+            this.breathingGuide?.classList.add(`breath-${phase.phase}`);
+
+            // Update center glow intensity
+            const centerGlow = this.breathingGuide?.querySelector('.center-glow');
+            if (centerGlow) {
+                centerGlow.style.transition = `all ${phase.duration}ms ease-in-out`;
+                if (phase.phase === 'exhale') {
+                    centerGlow.style.transform = 'scale(1.2)';
+                    centerGlow.style.opacity = '0.5';
+                } else if (phase.phase === 'inhale') {
+                    centerGlow.style.transform = 'scale(1)';
+                    centerGlow.style.opacity = '0.3';
+                }
             }
 
-            // Update breath text
-            this.updateBreathText(phase.label + '...');
+            // Animate rings based on phase
+            const rings = this.breathingGuide?.querySelectorAll('.breath-ring');
+            rings?.forEach((ring, i) => {
+                ring.style.transition = `all ${phase.duration}ms ease-in-out`;
+                if (phase.phase === 'inhale') {
+                    ring.style.transform = `scale(${1 + (0.15 * (i + 1) / 4)})`;
+                    ring.style.opacity = '0.6';
+                } else if (phase.phase === 'exhale') {
+                    ring.style.transform = 'scale(1)';
+                    ring.style.opacity = '0.3';
+                } else {
+                    // Hold - slight pulse
+                    ring.style.opacity = '0.45';
+                }
+            });
 
             phaseIndex = (phaseIndex + 1) % phases.length;
             this.breathingTimeout = setTimeout(updatePhase, phase.duration);
@@ -2005,12 +2186,100 @@ class SomaticVoiceAgent {
             this.breathingTimeout = null;
         }
         if (this.breathingGuide) {
-            this.breathingGuide.classList.remove('breathing-active');
+            this.breathingGuide.classList.remove('breathing-active', 'breath-inhale', 'breath-hold', 'breath-exhale');
+
+            // Reset ring styles
+            const rings = this.breathingGuide.querySelectorAll('.breath-ring');
+            rings?.forEach(ring => {
+                ring.style.transform = '';
+                ring.style.opacity = '';
+                ring.style.transition = '';
+            });
+
+            // Reset center glow
+            const centerGlow = this.breathingGuide.querySelector('.center-glow');
+            if (centerGlow) {
+                centerGlow.style.transform = '';
+                centerGlow.style.opacity = '';
+                centerGlow.style.transition = '';
+            }
         }
         const phaseLabel = this.breathText?.querySelector('.phase-label');
         if (phaseLabel) {
             phaseLabel.textContent = 'Press to begin';
         }
+    }
+
+    // ============================================================================
+    // MICRO-CONFIRMATION - VISUAL "YOU WERE HEARD" PULSE
+    // Creates gentle pulse when user speaks, no text/sound
+    // ============================================================================
+
+    showUserHeardPulse() {
+        if (!this.talkButton) return;
+
+        // Create pulse element
+        const pulse = document.createElement('div');
+        pulse.className = 'user-heard-pulse';
+        this.talkButton.appendChild(pulse);
+
+        // Remove after animation completes
+        setTimeout(() => {
+            pulse.remove();
+        }, 1200);
+    }
+
+    // ============================================================================
+    // DEEP CALM MODE - UI DISAPPEARANCE AFTER 12s OF SPEAKING
+    // ============================================================================
+
+    startDeepCalmTimer() {
+        this.clearDeepCalmTimer();
+        this.deepCalmTimer = setTimeout(() => {
+            document.body.classList.add('deep-calm');
+            console.log('🧘 Entering Deep Calm Mode');
+        }, 12000); // 12 seconds of speaking
+    }
+
+    clearDeepCalmTimer() {
+        if (this.deepCalmTimer) {
+            clearTimeout(this.deepCalmTimer);
+            this.deepCalmTimer = null;
+        }
+    }
+
+    // ============================================================================
+    // SESSION END RITUAL - GENTLE CLOSURE
+    // ============================================================================
+
+    showSessionEndRitual() {
+        const messages = [
+            'Take this calm with you.',
+            'You did enough.',
+            'Well done.',
+            'Peace.',
+        ];
+        const message = messages[Math.floor(Math.random() * messages.length)];
+
+        // Create ritual element if it doesn't exist
+        let ritual = document.getElementById('sessionEndRitual');
+        if (!ritual) {
+            ritual = document.createElement('div');
+            ritual.id = 'sessionEndRitual';
+            ritual.className = 'session-end-ritual';
+            ritual.innerHTML = '<span class="ritual-text"></span>';
+            document.body.appendChild(ritual);
+        }
+
+        const text = ritual.querySelector('.ritual-text');
+        if (text) text.textContent = message;
+
+        ritual.classList.add('visible');
+
+        // Remove after animation
+        setTimeout(() => {
+            ritual.classList.remove('visible');
+        }, 4500);
     }
 
     async applyChangesLive() {
@@ -2090,238 +2359,161 @@ class SomaticVoiceAgent {
         this.intentionalDisconnect = false;
 
         try {
-            // Step 1: Get microphone access first
+            // Step 1: Request microphone access (recommended before SDK call)
             console.log('🎤 Requesting microphone access...');
-            this.mediaStream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                    sampleRate: 16000,
-                    channelCount: 1,
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true
+            await navigator.mediaDevices.getUserMedia({ audio: true });
+            console.log('✅ Microphone access granted');
+
+            // Step 2: Start ElevenLabs Conversation
+            console.log('🌐 Connecting to ElevenLabs Conversational AI...');
+
+            // Agent Routing Logic - STRICT language + gender based selection
+            // Each combination maps to exactly ONE agent (no fallbacks mid-session)
+            const AGENT_ROUTING = {
+                'en': {  // English
+                    'male': 'agent_0601kcsdk37cf7yvyykj7434dj5v',
+                    'female': 'agent_3301kct8h4k7f05rr72zbarnrtsd'
+                },
+                'hi': {  // Hindi
+                    'male': 'agent_1801kct8w7bsf6rt4gm637qe9ghm',
+                    'female': 'agent_5801kct8rrm6fetvn8n1q1xvz2cv'
+                }
+            };
+
+            // Get selected agent based on language + gender (defaults: English + Male)
+            const lang = this.config.language || 'en';
+            const gender = this.config.gender || 'male';
+            const selectedAgentId = AGENT_ROUTING[lang]?.[gender] || AGENT_ROUTING['en']['male'];
+
+            console.log(`🤖 Agent: ${lang.toUpperCase()}-${gender} (ID: ${selectedAgentId})`);
+
+            const AGENT_ID = selectedAgentId;
+
+            // Start conversation session using @11labs/client SDK
+            // The UMD bundle exposes 'client' globally with 'Conversation' class
+            this.conversation = await client.Conversation.startSession({
+                agentId: AGENT_ID,
+
+                onConnect: () => {
+                    console.log('✅ Connected to ElevenLabs');
+                    this.connectionStartTime = Date.now();
+                    this.isConnected = true;
+
+                    // Initialize FSM for new session
+                    this.sessionState = 'IDLE';
+                    this.stateTransitionHistory = [];
+                    console.log('🔄 FSM initialized: IDLE → awaiting user input');
+
+                    this.setStatus('connected', 'Connected');
+                    this.talkButton.disabled = false;
+                    this.talkButton.classList.add('active');
+                    this.talkButton.setAttribute('aria-pressed', 'true');
+                    this.buttonText.textContent = 'Listening...';
+                    this.breathingGuide.classList.add('active');
+                    this.updateBreathText('Speak when ready...');
+
+                    // Add session-active class to body for UI state
+                    document.body.classList.add('session-active');
+
+                    // Show session UI controls
+                    this.updateSessionUI(true);
+
+                    // Start session timer
+                    this.startSessionTimer();
+
+                    // Show latency badge
+                    const latencyBadge = document.getElementById('latencyBadge');
+                    if (latencyBadge) latencyBadge.style.display = 'flex';
+
+                    // Start breathing animation
+                    this.startBreathingAnimation();
+
+                    // Add haptic feedback on mobile
+                    if (navigator.vibrate) {
+                        navigator.vibrate([50, 30, 50]);
+                    }
+
+                    this.playStartChime();
+                    // Calmer session message - not instructional
+                    this.showToast('I\'m here.');
+                    this.announceToScreenReader('Session started');
+                },
+
+                onDisconnect: () => {
+                    console.log('🔌 Disconnected from ElevenLabs');
+                    if (this.isConnected && !this.intentionalDisconnect) {
+                        this.showToast('⚠️ Connection ended', 'warning');
+                    }
+                    this.handleDisconnect();
+                },
+
+                onMessage: (message) => {
+                    console.log('💬 ElevenLabs message:', message);
+
+                    // Handle transcripts
+                    if (message.source === 'user') {
+                        this.updateUserTranscript(message.message);
+                        // Keyword-triggered ambient sound shifts
+                        this.analyzeKeywordsForAmbient(message.message);
+                        // Reset activity timer on user input
+                        this.resetActivityTimer();
+                        // Micro-confirmation pulse - "you were heard"
+                        this.showUserHeardPulse();
+                    } else if (message.source === 'ai') {
+                        this.updateAgentTranscript(message.message);
+                    }
+                },
+
+                onError: (error) => {
+                    console.error('❌ ElevenLabs error:', error);
+                    this.setStatus('error', 'Connection Error');
+                    this.showToast('⚠️ Connection error', 'error');
+                },
+
+                onStatusChange: (status) => {
+                    console.log('📊 ElevenLabs status:', status);
+
+                    // Update UI based on agent status
+                    switch (status.status) {
+                        case 'listening':
+                            // Remove speaking mode - UI returns to normal
+                            document.body.classList.remove('speaking', 'deep-calm');
+                            this.clearDeepCalmTimer();
+                            this.breathingGuide?.classList.add('listening');
+                            this.breathingGuide?.classList.remove('speaking');
+                            if (this.buttonText) this.buttonText.textContent = '';
+                            this.updateBreathText('');
+                            break;
+                        case 'thinking':
+                            document.body.classList.remove('speaking', 'deep-calm');
+                            this.clearDeepCalmTimer();
+                            this.breathingGuide?.classList.remove('listening');
+                            this.breathingGuide?.classList.remove('speaking');
+                            if (this.buttonText) this.buttonText.textContent = '';
+                            this.updateBreathText('');
+                            this.showTypingIndicator();
+                            break;
+                        case 'speaking':
+                            // Enter speaking mode - fade non-essential UI
+                            document.body.classList.add('speaking');
+                            this.breathingGuide?.classList.remove('listening');
+                            this.breathingGuide?.classList.add('speaking');
+                            if (this.buttonText) this.buttonText.textContent = '';
+                            this.updateBreathText('');
+                            this.hideTypingIndicator();
+
+                            // Start deep calm timer - after 12s of speaking, enter deep calm
+                            this.startDeepCalmTimer();
+                            break;
+                    }
+                },
+
+                onModeChange: (mode) => {
+                    console.log('🔄 ElevenLabs mode:', mode);
                 }
             });
 
-            // Connect input to visualizer
-            this.connectInputToVisualizer(this.mediaStream);
-
-            // Step 2: Set up audio context for recording with AudioWorklet
-            console.log('🔊 Setting up audio processing...');
-            this.audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-            const source = this.audioContext.createMediaStreamSource(this.mediaStream);
-
-            // Load AudioWorklet module (modern replacement for ScriptProcessorNode)
-            try {
-                await this.audioContext.audioWorklet.addModule('/audio-processor.js');
-                this.audioWorkletNode = new AudioWorkletNode(this.audioContext, 'audio-processor');
-
-                // Listen for messages from AudioWorklet
-                this.audioWorkletNode.port.onmessage = (event) => {
-                    this.handleAudioWorkletMessage(event.data);
-                };
-
-                console.log('✅ AudioWorklet initialized');
-            } catch (error) {
-                console.warn('⚠️ AudioWorklet not supported, falling back to ScriptProcessorNode:', error);
-                this.scriptProcessor = this.audioContext.createScriptProcessor(4096, 1, 1);
-            }
-
-            // Step 3: Connect to Gemini Live API via backend proxy
-            console.log('🌐 Connecting to Gemini Live API via proxy...');
-
-            // Connect to local proxy instead of directly to Gemini
-            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const wsUrl = `${protocol}//${window.location.host}/api/gemini-proxy`;
-            console.log('🔗 WebSocket URL:', wsUrl);
-
-            this.websocket = new WebSocket(wsUrl);
-
-            this.websocket.onopen = () => {
-                console.log('✅ WebSocket connected');
-                this.sendSetupMessage();
-                this.startSafetyMonitor();
-
-                // Start sending audio (AudioWorklet or ScriptProcessor fallback)
-                if (this.audioWorkletNode) {
-                    source.connect(this.audioWorkletNode);
-                    this.audioWorkletNode.connect(this.audioContext.destination);
-                    console.log('🎙️ Using AudioWorklet for audio processing');
-                } else if (this.scriptProcessor) {
-                    source.connect(this.scriptProcessor);
-                    this.scriptProcessor.connect(this.audioContext.destination);
-                    console.log('🎙️ Using ScriptProcessor (fallback)');
-
-                    // Track when user is speaking for latency measurement
-                    let silenceFrames = 0;
-                    const SILENCE_THRESHOLD = 0.01;
-                    const SILENCE_FRAMES_NEEDED = 10; // ~160ms of silence
-
-                    this.scriptProcessor.onaudioprocess = (e) => {
-                        if (!this.websocket || this.websocket.readyState !== WebSocket.OPEN) return;
-
-                        // Do not send mic audio while agent is speaking to avoid echo
-                        const isAgentSpeaking =
-                            !!this.currentAudioSource ||
-                            this.breathingGuide?.classList.contains('speaking') ||
-                            (Date.now() - (this.lastSpeechEndTime || 0) < 500);
-                        if (isAgentSpeaking) {
-                            return;
-                        }
-
-                        const inputData = e.inputBuffer.getChannelData(0);
-
-                        // Compute max level for simple VAD
-                        let maxLevel = 0;
-                        for (let i = 0; i < inputData.length; i++) {
-                            maxLevel = Math.max(maxLevel, Math.abs(inputData[i]));
-                        }
-
-                        const SILENCE_THRESHOLD = 0.01;
-                        const SILENCE_FRAMES_NEEDED = 10; // ~160ms of silence
-
-                        if (maxLevel > SILENCE_THRESHOLD) {
-                            // User is speaking
-                            silenceFrames = 0;
-                            this.userSpeechEndTime = Date.now();
-
-                            if (!this.isUserSpeaking && !this.isThinking) {
-                                this.isUserSpeaking = true;
-                                this.breathingGuide?.classList.add('listening');
-                                if (this.buttonText) this.buttonText.textContent = 'Listening...';
-                            }
-                        } else {
-                            // Silence
-                            silenceFrames++;
-
-                            if (silenceFrames >= SILENCE_FRAMES_NEEDED && this.isUserSpeaking) {
-                                // End of current user turn
-                                this.isUserSpeaking = false;
-                                this.breathingGuide?.classList.remove('listening');
-                                this.isThinking = true;
-                                if (this.buttonText) this.buttonText.textContent = 'Responding...';
-
-                                // Tell backend this turn is done and interrupt any ongoing audio
-                                if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
-                                    this.websocket.send(JSON.stringify({ type: 'interrupt' }));
-                                }
-                            }
-                        }
-
-                        // Only send audio while user is actively speaking and not in "thinking" phase
-                        if (!this.isUserSpeaking || this.isThinking) return;
-
-                        const pcm16 = this.floatTo16BitPCM(inputData);
-                        const base64Audio = this.arrayBufferToBase64(pcm16.buffer);
-                        this.websocket.send(
-                            JSON.stringify({
-                                realtimeInput: {
-                                    mediaChunks: [
-                                        {
-                                            mimeType: 'audio/pcm;rate=16000',
-                                            data: base64Audio,
-                                        },
-                                    ],
-                                },
-                            })
-                        );
-                    };
-                }
-
-                // Connection successful
-                this.isConnected = true;
-                this.announceToScreenReader('Session started - speak when ready');
-
-                // Initialize FSM for new session
-                this.sessionState = 'IDLE';
-                this.stateTransitionHistory = [];
-                console.log('🔄 FSM initialized: IDLE → awaiting user input');
-
-                this.setStatus('connected', 'Connected');
-                this.talkButton.disabled = false;
-                this.talkButton.classList.add('active');
-                this.talkButton.setAttribute('aria-pressed', 'true');
-                this.buttonText.textContent = 'Listening...';
-                this.breathingGuide.classList.add('active');
-                this.updateBreathText('Speak when ready...');
-
-                // Add session-active class to body for UI state
-                document.body.classList.add('session-active');
-
-                // Show session UI controls
-                this.updateSessionUI(true);
-
-                // Start session timer
-                this.startSessionTimer();
-
-                // Show latency badge
-                const latencyBadge = document.getElementById('latencyBadge');
-                if (latencyBadge) latencyBadge.style.display = 'flex';
-
-                // Resume preloaded audio context
-                if (this.playbackContext?.state === 'suspended') {
-                    this.playbackContext.resume();
-                }
-
-                // Start breathing animation
-                this.startBreathingAnimation();
-
-                // Add haptic feedback on mobile
-                if (navigator.vibrate) {
-                    navigator.vibrate([50, 30, 50]);
-                }
-
-                console.log('✅ Connected to Gemini Live API');
-                this.playStartChime(); // Play start sound cue
-                this.showToast('🎙️ Session started - speak now!');
-
-                // Start Keep-Alive Ping (every 10 seconds)
-                // This prevents the connection from closing during long periods of silence/listening
-                if (this.pingInterval) clearInterval(this.pingInterval);
-                this.pingInterval = setInterval(() => {
-                    if (this.websocket?.readyState === WebSocket.OPEN) {
-                        this.websocket.send(JSON.stringify({ type: "ping" }));
-                    }
-                }, 10000);
-            };
-
-            this.websocket.onmessage = (event) => {
-                this.handleGeminiMessage(event);
-            };
-
-            this.websocket.onerror = (error) => {
-                console.error('❌ WebSocket error:', error);
-                this.setStatus('error', 'Connection Lost');
-                this.showToast('⚠️ Connection error', 'error');
-            };
-
-            this.websocket.onclose = (event) => {
-                console.log('📨 WebSocket closed:', event.code, event.reason);
-
-                // Show specific error messages based on close code
-                if (event.code === 1008 || event.code === 1003) {
-                    this.setStatus('error', 'API Error');
-                    this.showError('Invalid API key or API access denied. Check your Gemini API key.');
-                } else if (event.code === 1011) {
-                    this.setStatus('error', 'Quota Exceeded');
-                    this.showError('API quota exceeded. Please check your Gemini API plan at https://aistudio.google.com/apikey');
-                } else if (event.code === 1006 && this.isConnected) {
-                    // Unexpected close - attempt reconnect
-                    this.setStatus('error', 'Connection Lost');
-                    this.showToast('⚠️ Connection lost', 'warning');
-                    this.attemptReconnect();
-                    return;
-                } else if (event.code !== 1000 && event.code !== 1001) {
-                    // Only show error if not an intentional disconnect
-                    if (!this.intentionalDisconnect) {
-                        this.setStatus('error', 'Connection Lost');
-                        this.showError(`Connection closed: ${event.reason || 'Unknown error'} (code: ${event.code})`);
-                    }
-                }
-
-                if (this.isConnected) {
-                    this.disconnect();
-                }
-            };
+            console.log('✅ ElevenLabs session started successfully');
 
         } catch (error) {
             console.error('❌ Connection failed:', error);
@@ -2329,7 +2521,7 @@ class SomaticVoiceAgent {
 
             // Provide helpful error messages
             let errorMsg = error.message;
-            if (error.name === 'NotAllowedError' || error.message.includes('Permission')) {
+            if (error.name === 'NotAllowedError' || error.message?.includes('Permission')) {
                 errorMsg = 'Microphone access denied. Please allow microphone access in your browser settings and try again.';
             } else if (error.name === 'NotFoundError') {
                 errorMsg = 'No microphone found. Please connect a microphone and try again.';
@@ -2338,8 +2530,80 @@ class SomaticVoiceAgent {
             this.showError(errorMsg);
             this.talkButton.disabled = false;
             this.buttonText.textContent = 'Start Session';
-            this.disconnect();
+            this.handleDisconnect();
         }
+    }
+
+    // Helper method for disconnect cleanup (called by both manual disconnect and onDisconnect callback)
+    handleDisconnect() {
+        this.isConnected = false;
+        this.conversation = null;
+
+        // Hide typing indicator
+        this.hideTypingIndicator();
+
+        // Reset thinking state
+        this.isThinking = false;
+
+        // Hide connection quality indicator
+        const qualityEl = document.getElementById('connectionQuality');
+        if (qualityEl) qualityEl.style.display = 'none';
+
+        // Hide latency badge
+        const latencyBadge = document.getElementById('latencyBadge');
+        if (latencyBadge) latencyBadge.style.display = 'none';
+
+        // Clear deep calm timer
+        this.clearDeepCalmTimer();
+
+        // ====================================================================
+        // CLOSING STATE TRANSITION
+        // Enter closing state first for gentle fade, then reset to idle
+        // ====================================================================
+
+        // Remove speaking/deep-calm, add closing state
+        document.body.classList.remove('speaking', 'deep-calm');
+        document.body.classList.add('closing');
+
+        // FSM transition to CLOSING
+        this.sessionState = 'CLOSING';
+        console.log('🔄 FSM entering CLOSING state');
+
+        // Show session end ritual (calming closure)
+        this.showSessionEndRitual();
+
+        // After 3 seconds, complete the transition to IDLE
+        setTimeout(() => {
+            // Remove closing state
+            document.body.classList.remove('closing', 'session-active');
+
+            // Reset FSM state
+            this.sessionState = 'IDLE';
+            console.log('🔄 FSM reset to IDLE state');
+
+            // Update UI
+            this.setStatus('ready', 'Ready to connect');
+            this.talkButton.classList.remove('active');
+            this.talkButton.setAttribute('aria-pressed', 'false');
+            this.talkButton.disabled = false;
+            if (this.buttonText) this.buttonText.textContent = 'Start Session';
+            if (this.breathingGuide) {
+                this.breathingGuide.classList.remove('active', 'listening', 'speaking');
+            }
+            this.updateBreathText('Tap to begin');
+
+            // Hide speaking indicator
+            const speakingIndicator = document.getElementById('speakingIndicator');
+            if (speakingIndicator) speakingIndicator.style.display = 'none';
+
+            // Stop breathing animation
+            this.stopBreathingAnimation();
+
+            if (this.latencyDisplay) {
+                this.latencyDisplay.textContent = '--';
+                this.latencyDisplay.className = 'latency';
+            }
+        }, 1500); // 1.5 second closing transition (faster)
     }
 
     // ========================================================================
@@ -2467,6 +2731,10 @@ class SomaticVoiceAgent {
                         if (part.inlineData) {
                             console.log('🔊 Inline data found, mimeType:', part.inlineData.mimeType);
                             if (part.inlineData.data) {
+                                // CRITICAL: Reset thinking state when FIRST audio arrives
+                                if (this.isThinking) {
+                                    this.isThinking = false;
+                                }
                                 this.speechStartTime = this.speechStartTime || Date.now();
 
                                 // Measure latency on first audio chunk
@@ -2500,15 +2768,19 @@ class SomaticVoiceAgent {
                     }
                 }
 
-                // Handle turn complete
+                // *** CRITICAL FIX #1: TURN COMPLETE - Reset for next user turn ***
                 if (content.turnComplete) {
-                    console.log('✅ Turn complete');
+                    console.log('✅ Turn complete - READY FOR NEXT USER INPUT');
                     this.finalizeAgentTranscript();
                     this.speechStartTime = null;
                     this.firstResponseTime = null;
 
-                    // Model finished speaking; ready for next user turn
+                    // RESET THINKING STATE - THIS WAS THE MAIN ISSUE
                     this.isThinking = false;
+                    this.isUserSpeaking = false; // Allow fresh VAD detection
+
+                    // Track when turn completed for post-response audio period
+                    this.lastTurnCompleteTime = Date.now();
 
                     // Reset activity timer for check-in feature
                     this.resetActivityTimer();
@@ -2516,6 +2788,7 @@ class SomaticVoiceAgent {
                     // Flush any remaining audio in jitter buffer
                     this.flushJitterBuffer();
 
+                    // UI reset after agent finishes speaking
                     setTimeout(() => {
                         if (!this.currentAudioSource) {
                             this.updateBreathText('Speak when ready...');
@@ -2528,9 +2801,10 @@ class SomaticVoiceAgent {
 
                 // Handle interrupted - user started speaking
                 if (content.interrupted) {
-                    console.log('🛑 Response interrupted by user');
+                    console.log('⚡ Response interrupted by user');
                     this.stopCurrentAudio();
                     this.finalizeAgentTranscript();
+                    this.isThinking = false; // *** FIX #2: Reset on interruption ***
                     this.updateBreathText('Listening...');
                     this.breathingGuide.classList.remove('speaking');
                     this.breathingGuide.classList.add('listening');
@@ -2574,9 +2848,9 @@ class SomaticVoiceAgent {
                 this.lastHeartbeat = Date.now();
             }
 
-            // Keep-Alive Ping (every 20s)
+            // Keep-Alive Ping (every 5s)
             const now = Date.now();
-            if (!this.lastPingTime || now - this.lastPingTime > 20000) {
+            if (!this.lastPingTime || now - this.lastPingTime > 5000) {
                 if (this.websocket?.readyState === WebSocket.OPEN) {
                     this.websocket.send(JSON.stringify({ type: "ping" }));
                     this.lastPingTime = now;
@@ -2595,7 +2869,7 @@ class SomaticVoiceAgent {
             }
 
             // Critical Failure
-            if (elapsed > 8000) { // 8s timeout
+            if (elapsed > 10000) { // 10s timeout
                 // Trigger Safety Protocol
                 console.warn('⚠️ Connection timeout - Triggering Safety Protocol');
                 this.handleConnectionLoss();
@@ -2996,6 +3270,37 @@ class SomaticVoiceAgent {
         console.log('📩 Event:', event.type);
     }
 
+    // ========================================================================
+    // STREAMING TEXT LOGIC & TRANSCRIPT HANDLING
+    // ========================================================================
+
+    // Start streaming text animation
+    startStreamingText(element) {
+        if (this.streamingInterval) clearInterval(this.streamingInterval);
+        element.classList.add('streaming');
+
+        this.streamingInterval = setInterval(() => {
+            if (this.displayedAgentText.length < this.targetAgentText.length) {
+                // Add next character
+                this.displayedAgentText += this.targetAgentText[this.displayedAgentText.length];
+                element.textContent = this.displayedAgentText;
+
+                // Smooth scroll
+                this.scrollToLatest(true);
+            }
+        }, 30); // 30ms per char for smooth typing effect
+    }
+
+    // Smooth scroll to latest message
+    scrollToLatest(smooth = true) {
+        if (!this.isUserScrolling) {
+            this.transcript.scrollTo({
+                top: this.transcript.scrollHeight,
+                behavior: smooth ? 'smooth' : 'auto'
+            });
+        }
+    }
+
     // User transcript handling
     updateUserTranscript(text) {
         // Add user's spoken text to transcript
@@ -3019,36 +3324,59 @@ class SomaticVoiceAgent {
     }
 
     updateAgentTranscript(delta) {
+        // Accumulate target text
         this.currentAgentText += delta;
+        this.targetAgentText = this.currentAgentText;
 
         if (!this.currentAgentEntry) {
-            this.currentAgentEntry = this.addTranscriptEntry('agent', this.currentAgentText, true);
-        } else {
-            const contentEl = this.currentAgentEntry.querySelector('.content, .entry-text');
+            this.displayedAgentText = ''; // Reset displayed text
+            this.currentAgentEntry = this.addTranscriptEntry('agent', '', true);
+            const contentEl = this.currentAgentEntry.querySelector('.entry-text');
             if (contentEl) {
-                contentEl.textContent = this.currentAgentText;
+                this.startStreamingText(contentEl);
             }
+            // Show speaking indicator in UI
+            const indicator = document.getElementById('speakingIndicator');
+            if (indicator) indicator.style.display = 'flex';
         }
 
-        // Auto-scroll
-        this.transcript.scrollTop = this.transcript.scrollHeight;
+        // Note: The interval started in startStreamingText will pick up the new targetAgentText length
     }
 
     finalizeAgentTranscript(fullText) {
+        if (this.streamingInterval) {
+            clearInterval(this.streamingInterval);
+            this.streamingInterval = null;
+        }
+
         if (this.currentAgentEntry) {
             const contentEl = this.currentAgentEntry.querySelector('.content, .entry-text');
             if (contentEl) {
-                contentEl.textContent = fullText || this.currentAgentText;
+                // Ensure full text is displayed
+                contentEl.textContent = fullText || this.targetAgentText;
                 contentEl.classList.remove('streaming');
             }
             // Remove speaking class
             this.currentAgentEntry.classList.remove('speaking');
+
+            // Show message actions
+            const actions = this.currentAgentEntry.querySelector('.message-actions');
+            if (actions) actions.style.opacity = '1';
         }
         this.currentAgentEntry = null;
         this.currentAgentText = '';
+        this.targetAgentText = '';
+        this.displayedAgentText = '';
 
         // Hide typing indicator
         this.hideTypingIndicator();
+
+        // Hide speaking indicator
+        const indicator = document.getElementById('speakingIndicator');
+        if (indicator) indicator.style.display = 'none';
+
+        // Hide prompt suggestions if active
+        document.body.classList.add('session-active');
     }
 
     addTranscriptEntry(role, text, isStreaming = false) {
@@ -3086,6 +3414,15 @@ class SomaticVoiceAgent {
                     <span class="entry-time">${timeStr}</span>
                 </div>
                 <div class="entry-text${isStreaming ? ' streaming' : ''}">${text}</div>
+                
+                <div class="message-actions">
+                    <button class="message-action-btn" aria-label="Copy message" onclick="navigator.clipboard.writeText(this.parentElement.previousElementSibling.textContent).then(() => window.somaApp.showToast('Copied to clipboard'))">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                        </svg>
+                    </button>
+                </div>
             </div>
         `;
 
@@ -3165,9 +3502,8 @@ class SomaticVoiceAgent {
 
     disconnect() {
         console.log('🔌 Disconnecting...');
-        // console.trace('Disconnect called from:'); // Debugging aid
 
-        // Mark as intentional disconnect to prevent error modal in onclose
+        // Mark as intentional disconnect to prevent error modal in onDisconnect callback
         this.intentionalDisconnect = true;
 
         // Stop any playing audio first
@@ -3182,56 +3518,19 @@ class SomaticVoiceAgent {
         // Stop session timer
         this.stopSessionTimer();
 
-        // Hide connection quality indicator
-        const qualityEl = document.getElementById('connectionQuality');
-        if (qualityEl) qualityEl.style.display = 'none';
-
-        // Hide latency badge
-        const latencyBadge = document.getElementById('latencyBadge');
-        if (latencyBadge) latencyBadge.style.display = 'none';
+        // End ElevenLabs conversation session
+        if (this.conversation) {
+            try {
+                this.conversation.endSession();
+                console.log('✅ ElevenLabs session ended');
+            } catch (e) {
+                console.warn('⚠️ Error ending ElevenLabs session:', e);
+            }
+            this.conversation = null;
+        }
 
         // Reset latency history
         this.latencyHistory = [];
-
-        // Close WebSocket
-        if (this.websocket) {
-            try {
-                this.websocket.close();
-            } catch (e) { }
-            this.websocket = null;
-        }
-
-        // Clear ping interval
-        if (this.pingInterval) {
-            clearInterval(this.pingInterval);
-            this.pingInterval = null;
-        }
-
-        // Stop audio input processing
-        if (this.scriptProcessor) {
-            try {
-                this.scriptProcessor.disconnect();
-            } catch (e) { }
-            this.scriptProcessor = null;
-        }
-
-        // Close input audio context
-        if (this.audioContext && this.audioContext.state !== 'closed') {
-            try {
-                this.audioContext.close();
-            } catch (e) { }
-        }
-        this.audioContext = null;
-
-        // Stop microphone
-        if (this.mediaStream) {
-            this.mediaStream.getTracks().forEach(track => {
-                try {
-                    track.stop();
-                } catch (e) { }
-            });
-            this.mediaStream = null;
-        }
 
         // Reset state
         this.isConnected = false;
@@ -3252,26 +3551,8 @@ class SomaticVoiceAgent {
         // Hide session UI controls
         this.updateSessionUI(false);
 
-        // Update UI
-        this.setStatus('ready', 'Ready to connect');
-        this.talkButton.classList.remove('active');
-        this.talkButton.setAttribute('aria-pressed', 'false');
-        this.talkButton.disabled = false;
-        this.buttonText.textContent = 'Start Session';
-        this.breathingGuide.classList.remove('active', 'listening', 'speaking');
-        this.updateBreathText('Tap to begin');
-
-        // Remove session-active class from body
-        document.body.classList.remove('session-active');
-
-        // Stop breathing animation
-        this.stopBreathingAnimation();
-
-        this.latencyDisplay.textContent = '--';
-        this.latencyDisplay.className = 'latency';
-
-        // Reset analyser
-        this.analyser = null;
+        // Use handleDisconnect for UI cleanup
+        this.handleDisconnect();
 
         // Haptic feedback on mobile
         if (navigator.vibrate) {
@@ -3631,199 +3912,6 @@ class SomaticVoiceAgent {
             console.log('🎉 PWA installed!');
             this.showToast('📲 App installed successfully!');
         });
-    }
-
-    // ========================================================================
-    // AUDIO WORKER INITIALIZATION
-    // ========================================================================
-
-    initAudioPipeline() {
-        // Initialize VAD Worker
-        this.vadAvailable = false; // Will be set true when VAD loads successfully
-
-        if (window.Worker) {
-            try {
-                this.vadWorker = new Worker('/vad-worker.js?v=2.2');
-
-                this.vadWorker.onmessage = (e) => {
-                    const { type, probability } = e.data;
-                    if (type === 'loaded') {
-                        console.log('✅ VAD Worker loaded - speech detection active');
-                        this.vadAvailable = true;
-                    }
-                    if (type === 'error') {
-                        console.warn('⚠️ VAD unavailable - using always-on audio mode');
-                        this.vadAvailable = false;
-                        // Show toast to user
-                        this.showToast('Voice detection unavailable - using continuous mode', 'info');
-                    }
-                    if (type === 'vad_prob') {
-                        this.handleVadProb(probability);
-                    }
-                };
-            } catch (error) {
-                console.warn('Could not initialize VAD Worker - using always-on mode:', error);
-                this.vadAvailable = false;
-            }
-        } else {
-            console.warn('Web Workers not supported - using always-on mode');
-            this.vadAvailable = false;
-        }
-    }
-
-    handleVadProb(prob) {
-        this.speechProb = prob;
-
-        // CRITICAL: Ignore VAD if agent is speaking (or recently spoke) to prevent echo self-interruption
-        // This 'grace period' covers the gap between audio chunks where VAD might trigger on echo
-        const isAgentSpeaking = !!this.currentAudioSource ||
-            (this.breathingGuide && this.breathingGuide.classList.contains('speaking')) ||
-            (Date.now() - (this.lastSpeechEndTime || 0) < 500);
-
-        if (isAgentSpeaking) return;
-        // VAD debug logging disabled to reduce console spam
-        // Uncomment if debugging speech detection: console.log('VAD:', prob.toFixed(2));
-
-        if (prob > this.vadThreshold && !this.isUserSpeaking) {
-            // Speech Start
-            this.isUserSpeaking = true;
-            this.handleSpeechStart();
-        } else if (prob < 0.3 && this.isUserSpeaking) {
-            // Speech End (with hysteresis)
-            if (!this.silenceCounter) this.silenceCounter = 0;
-            this.silenceCounter++;
-
-            if (this.silenceCounter > 10) { // ~300ms silence
-                this.isUserSpeaking = false;
-                this.handleSpeechEnd();
-                this.silenceCounter = 0;
-            }
-        } else {
-            this.silenceCounter = 0;
-        }
-    }
-
-    handleSpeechStart() {
-        console.log('🗣️ Speech Detected');
-
-        // Show visual feedback immediately
-        if (!this.currentUserEntry) {
-            this.currentUserEntry = this.addTranscriptEntry('user', 'Listening...', true);
-        }
-
-        // INTERRUPTION LOGIC
-        if (this.isPlaying || this.audioQueue.length > 0) {
-            this.stopCurrentAudio();
-            // Send interrupt signal
-            if (this.websocket?.readyState === WebSocket.OPEN) {
-                this.websocket.send(JSON.stringify({ type: "interrupt" }));
-                console.log('⛔ Sent INTERRUPT signal');
-            }
-        }
-    }
-
-    handleSpeechEnd() {
-        console.log('🤫 Speech Ended');
-    }
-
-    updateVisualizer(level) {
-        // Update breathing guide based on audio level
-        const breathingGuide = document.getElementById('breathingGuide');
-        if (!breathingGuide) return;
-
-        // User speaking - react to voice volume
-        if (level > 0.01 && !breathingGuide.classList.contains('speaking')) {
-            const scale = 1 + (level * 1.2); // Increased sensitivity
-            breathingGuide.style.transform = `scale(${scale})`;
-            breathingGuide.style.transition = 'transform 0.1s ease-out';
-        }
-        // AI speaking - gentle breathing pulse
-        else if (breathingGuide.classList.contains('speaking')) {
-            // Gentle pulse animation handled by CSS, but we can adjust based on AI speech
-            breathingGuide.style.transition = 'transform 4s ease-in-out';
-        }
-        // Idle - return to normal
-        else {
-            breathingGuide.style.transform = 'scale(1)';
-            breathingGuide.style.transition = 'transform 0.5s ease-out';
-        }
-    }
-
-    // ========================================================================
-    // AUDIOWORKLET MESSAGE HANDLER
-    // ========================================================================
-
-    handleAudioWorkletMessage(message) {
-        const { type, data } = message;
-
-        switch (type) {
-            case 'audioData':
-                const float32Data = data;
-                // console.log('Worklet data:', float32Data.length); // debug
-
-                // 1. Send to VAD if available
-                if (this.vadWorker && this.vadAvailable) {
-                    this.vadWorker.postMessage({ type: 'process', audio: float32Data });
-                }
-
-                // 2. Buffer logic (Pre-roll)
-                this.vadBuffer = this.vadBuffer || [];
-                this.vadBuffer.push(float32Data);
-
-                // Limit buffer size (keep last ~500ms of audio context)
-                const MAX_BUFFER_CHUNKS = 20;
-                if (this.vadBuffer.length > MAX_BUFFER_CHUNKS && !this.isUserSpeaking) {
-                    this.vadBuffer.shift();
-                }
-
-                // 3. Determine if we should send audio
-                // CRITICAL: Don't send audio while agent is speaking to prevent false interruptions
-                // Use currentAudioSource as the source of truth, not just UI class
-                // ALSO check grace period to bridge gaps between chunks
-                const isAgentSpeaking = !!this.currentAudioSource ||
-                    this.breathingGuide?.classList.contains('speaking') ||
-                    (Date.now() - (this.lastSpeechEndTime || 0) < 500);
-
-                // VAD GATING: Only send if agent is NOT speaking, AND (User IS speaking OR VAD is broken)
-                // This prevents sending minutes of silence which times out the API
-                const shouldSendAudio = !isAgentSpeaking && (this.isUserSpeaking || !this.vadAvailable);
-
-                // 4. Send if speaking OR if VAD is unavailable (always-on fallback)
-                if (shouldSendAudio && this.websocket?.readyState === WebSocket.OPEN) {
-                    // Flush buffer
-                    while (this.vadBuffer.length > 0) {
-                        const chunk = this.vadBuffer.shift();
-
-                        // Convert Float32 to Int16
-                        const pcm16 = this.floatTo16BitPCM(chunk);
-                        const base64Audio = this.arrayBufferToBase64(pcm16.buffer);
-
-                        this.websocket.send(JSON.stringify({
-                            realtimeInput: {
-                                mediaChunks: [{
-                                    mimeType: "audio/pcm;rate=16000",
-                                    data: base64Audio
-                                }]
-                            }
-                        }));
-                    }
-                }
-
-                // Update visualizer (approximate using RMS of chunk)
-                if (this.visualizer && float32Data.length > 0) {
-                    let sum = 0;
-                    for (let i = 0; i < float32Data.length; i += 10) sum += float32Data[i] * float32Data[i];
-                    const rms = Math.sqrt(sum / (float32Data.length / 10));
-                    this.updateVisualizer(rms * 5); // Scale up
-                }
-                break;
-
-            // Old events from audio-processor are ignored as they are now driven by VAD worker
-            case 'speechStart':
-            case 'speechEnd':
-            case 'audioLevel':
-                break;
-        }
     }
 
     // ========================================================================
@@ -4425,6 +4513,14 @@ class SomaticVoiceAgent {
                 btn.querySelector('svg').innerHTML = '<polygon points="5 3 19 12 5 21 5 3"></polygon>';
             }
 
+            // Update main pause button
+            const pauseBtn = document.getElementById('pauseSession');
+            if (pauseBtn) {
+                pauseBtn.querySelector('.pause-icon').style.display = 'none';
+                pauseBtn.querySelector('.play-icon').style.display = 'block';
+                pauseBtn.classList.add('paused');
+            }
+
             this.showToast('⏸️ Session paused');
             this.setStatus('paused', 'Paused');
         } else {
@@ -4438,6 +4534,14 @@ class SomaticVoiceAgent {
             if (btn) {
                 btn.querySelector('span').textContent = 'Pause Session';
                 btn.querySelector('svg').innerHTML = '<rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect>';
+            }
+
+            // Update main pause button
+            const pauseBtn = document.getElementById('pauseSession');
+            if (pauseBtn) {
+                pauseBtn.querySelector('.pause-icon').style.display = 'block';
+                pauseBtn.querySelector('.play-icon').style.display = 'none';
+                pauseBtn.classList.remove('paused');
             }
 
             this.showToast('▶️ Session resumed');
@@ -4579,6 +4683,18 @@ class SomaticVoiceAgent {
             sessionTimerEl.classList.add('active');
         }
 
+        // Show new duration element
+        const sessionDurationEl = document.getElementById('sessionDuration');
+        if (sessionDurationEl) {
+            sessionDurationEl.style.display = 'flex';
+        }
+
+        // Show pause button
+        const pauseBtn = document.getElementById('pauseSession');
+        if (pauseBtn) {
+            pauseBtn.style.display = 'flex';
+        }
+
         const notifiedMilestones = new Set();
 
         this.sessionTimerInterval = setInterval(() => {
@@ -4591,6 +4707,12 @@ class SomaticVoiceAgent {
             const timerEl = document.getElementById('sessionTime');
             if (timerEl) {
                 timerEl.textContent = this.formatTime(elapsed);
+            }
+
+            // Update new duration display
+            const durationText = document.getElementById('durationText');
+            if (durationText) {
+                durationText.textContent = this.formatTime(elapsed);
             }
 
             // Check-in logic: if agent isn't speaking and user has been silent
@@ -4670,6 +4792,101 @@ class SomaticVoiceAgent {
         if (divider) divider.style.display = isActive ? 'block' : 'none';
         if (styleSwitcher) styleSwitcher.style.display = isActive ? 'flex' : 'none';
     }
+
+    // ========================================================================
+    // ACCESSIBILITY HELPERS
+    // ========================================================================
+
+    announceStatus(message, type = 'polite') {
+        const announcer = document.getElementById('statusAnnouncer');
+        if (announcer) {
+            announcer.textContent = message;
+            // Clear after delay to allow re-announcement of same message if needed
+            setTimeout(() => {
+                announcer.textContent = '';
+            }, 3000);
+        }
+    }
+
+    announceAlert(message) {
+        const announcer = document.getElementById('alertAnnouncer');
+        if (announcer) {
+            announcer.textContent = message;
+            setTimeout(() => {
+                announcer.textContent = '';
+            }, 5000);
+        }
+    }
+
+    // Existing announceToScreenReader wrapper if needed, or use announceStatus
+    announceToScreenReader(message) {
+        this.announceStatus(message);
+    }
+
+    setupAccessibilityListeners() {
+        // Keyboard support for custom interactive elements (divs with role buttons/radio)
+
+        // Helper to trigger click on Enter/Space
+        const addKeyboardTrigger = (selector) => {
+            document.querySelectorAll(selector).forEach(el => {
+                el.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        el.click();
+                    }
+                });
+            });
+        };
+
+        // Voice options
+        addKeyboardTrigger('.voice-option');
+
+        // Language options
+        addKeyboardTrigger('.language-option');
+
+        // Breathing modes
+        addKeyboardTrigger('.breathing-mode');
+
+        // Style tabs
+        addKeyboardTrigger('.style-tab');
+
+        // Focus management for modals
+        const trapFocus = (modal) => {
+            const focusableElements = modal.querySelectorAll(
+                'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+            );
+            const firstElement = focusableElements[0];
+            const lastElement = focusableElements[focusableElements.length - 1];
+
+            modal.addEventListener('keydown', (e) => {
+                if (e.key === 'Tab') {
+                    if (e.shiftKey) {
+                        if (document.activeElement === firstElement) {
+                            e.preventDefault();
+                            lastElement.focus();
+                        }
+                    } else {
+                        if (document.activeElement === lastElement) {
+                            e.preventDefault();
+                            firstElement.focus();
+                        }
+                    }
+                }
+            });
+        };
+
+        // Apply focus trap to modals when opened
+        const checkinModal = document.getElementById('checkinModal');
+        if (checkinModal) trapFocus(checkinModal);
+
+        const errorModal = document.getElementById('errorModal');
+        if (errorModal) trapFocus(errorModal);
+
+        const shortcutsModal = document.getElementById('keyboardShortcutsModal');
+        // Shortcuts modal is created dynamically, so listeners would need to be added then.
+        // Handled in showKeyboardShortcuts logic if needed, but simple trap here works if pre-existing or we use delegation.
+    }
 }
 
 // ============================================================================
@@ -4710,3 +4927,172 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 });
+
+// ============================================================================
+// ADDITIONAL CLASS METHODS (ACCESSIBILITY)
+// These are called via the class instance
+// ============================================================================
+
+// The following methods are part of the SomaticVoiceAgent class above
+// and should be called on the window.somaApp instance
+
+SomaticVoiceAgent.prototype.initAccessibility = function () {
+    // Accessibility Menu Button
+    const menuBtn = document.getElementById('accessibilityMenuBtn');
+    const modal = document.getElementById('accessibilityModal');
+    const closeBtn = document.getElementById('accessibilityClose');
+    const overlay = modal?.querySelector('.modal-overlay');
+
+    if (menuBtn && modal) {
+        menuBtn.addEventListener('click', () => this.openAccessibilityModal());
+        closeBtn?.addEventListener('click', () => this.closeAccessibilityModal());
+        overlay?.addEventListener('click', () => this.closeAccessibilityModal());
+
+        // Modal keyboard trap
+        const focusableElements = modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+        const firstFocusable = focusableElements[0];
+        const lastFocusable = focusableElements[focusableElements.length - 1];
+
+        modal.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                this.closeAccessibilityModal();
+            }
+
+            if (e.key === 'Tab') {
+                if (e.shiftKey) {
+                    if (document.activeElement === firstFocusable) {
+                        e.preventDefault();
+                        lastFocusable.focus();
+                    }
+                } else {
+                    if (document.activeElement === lastFocusable) {
+                        e.preventDefault();
+                        firstFocusable.focus();
+                    }
+                }
+            }
+        });
+    }
+
+    // Theme Toggle
+    const themeButtons = document.querySelectorAll('.theme-option');
+    themeButtons.forEach(button => {
+        // Set initial state
+        if (button.dataset.theme === this.settings.theme) {
+            button.setAttribute('aria-checked', 'true');
+            button.classList.add('active');
+        } else {
+            button.setAttribute('aria-checked', 'false');
+            button.classList.remove('active');
+        }
+
+        button.addEventListener('click', () => {
+            // Update UI
+            themeButtons.forEach(btn => {
+                btn.setAttribute('aria-checked', 'false');
+                btn.classList.remove('active');
+            });
+            button.setAttribute('aria-checked', 'true');
+            button.classList.add('active');
+
+            // Update settings
+            this.settings.theme = button.dataset.theme;
+            this.saveSettings();
+            this.applySettings();
+            this.announceToScreenReader(`${this.settings.theme} mode activated`);
+        });
+    });
+
+    // Text Size Controls
+    const textSizeButtons = document.querySelectorAll('.text-size-btn');
+    textSizeButtons.forEach(button => {
+        // Set initial state
+        if (button.dataset.size === this.settings.fontSize) {
+            button.setAttribute('aria-pressed', 'true');
+            button.classList.add('active');
+        } else {
+            button.setAttribute('aria-pressed', 'false');
+            button.classList.remove('active');
+        }
+
+        button.addEventListener('click', () => {
+            // Update UI
+            textSizeButtons.forEach(btn => {
+                btn.setAttribute('aria-pressed', 'false');
+                btn.classList.remove('active');
+            });
+            button.setAttribute('aria-pressed', 'true');
+            button.classList.add('active');
+
+            // Update settings
+            this.settings.fontSize = button.dataset.size;
+            this.saveSettings();
+            this.applySettings();
+            this.announceToScreenReader(`Text size set to ${this.settings.fontSize}`);
+        });
+    });
+
+    // Toggle Switches (Visibility & Animation)
+    this.initToggleSwitch('visibilityToggle', 'highContrast', 'High visibility');
+    this.initToggleSwitch('animationsToggle', 'reduceMotion', 'Reduced motion');
+};
+
+SomaticVoiceAgent.prototype.initToggleSwitch = function (elementId, settingKey, label) {
+    const toggle = document.getElementById(elementId);
+    if (!toggle) return;
+
+    // Set initial state
+    const isChecked = this.settings[settingKey];
+    toggle.setAttribute('aria-checked', isChecked.toString());
+
+    toggle.addEventListener('click', () => {
+        const newState = !this.settings[settingKey];
+        this.settings[settingKey] = newState;
+
+        toggle.setAttribute('aria-checked', newState.toString());
+
+        this.saveSettings();
+        this.applySettings();
+
+        const statusText = newState ? 'enabled' : 'disabled';
+        this.announceToScreenReader(`${label} ${statusText}`);
+    });
+
+    // Keyboard support
+    toggle.addEventListener('keydown', (e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+            e.preventDefault();
+            toggle.click();
+        }
+    });
+};
+
+SomaticVoiceAgent.prototype.openAccessibilityModal = function () {
+    const modal = document.getElementById('accessibilityModal');
+    if (modal) {
+        modal.removeAttribute('hidden');
+        modal.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+
+        // Focus first element
+        const closeBtn = document.getElementById('accessibilityClose');
+        setTimeout(() => closeBtn?.focus(), 100);
+
+        this.announceToScreenReader('Accessibility settings opened');
+    }
+};
+
+SomaticVoiceAgent.prototype.closeAccessibilityModal = function () {
+    const modal = document.getElementById('accessibilityModal');
+    if (modal) {
+        modal.setAttribute('hidden', '');
+        modal.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = '';
+
+        // Return focus
+        document.getElementById('accessibilityMenuBtn')?.focus();
+
+        this.announceToScreenReader('Accessibility settings closed');
+    }
+};
+

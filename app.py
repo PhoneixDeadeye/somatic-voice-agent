@@ -1,22 +1,33 @@
 """
-Somatic Voice Agent - Complete Python Backend
+Somatic Voice Agent - Python Backend (Static File Server)
 
-Real-time AI voice agent for stress regulation using Google Gemini Live API
+Serves static files for the Somatic Voice Agent application.
+The frontend connects directly to ElevenLabs Conversational AI - no backend proxy needed.
 
 Run with: python app.py
 """
 
 import os
-import json
-import asyncio
+import sys
+import logging
 from pathlib import Path
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 from contextlib import asynccontextmanager
-from google import genai
-import base64
+
+# Configure logging to show immediately on Windows console AND write to file
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler('debug.log', mode='w')  # Write to file as backup
+    ]
+)
+logger = logging.getLogger(__name__)
+logger.info("=== APP.PY LOADED - Logging initialized ===")
 
 # Get the directory where app.py is located
 APP_DIR = Path(__file__).resolve().parent
@@ -25,14 +36,6 @@ APP_DIR = Path(__file__).resolve().parent
 load_dotenv(APP_DIR / ".env")
 
 
-# ============================================================================
-# HELPER FUNCTIONS
-# ============================================================================
-
-def has_valid_api_key() -> bool:
-    """Check if a valid Gemini API key is configured"""
-    api_key = os.getenv("GEMINI_API_KEY", "")
-    return bool(api_key and api_key != "your_gemini_api_key_here" and len(api_key) > 20)
 
 
 # Lifespan handler for startup/shutdown
@@ -141,12 +144,9 @@ AUDIO OUTPUT RULES (CRITICAL):
 
 @app.get("/api/config")
 async def get_config():
-    """Return current agent configuration and API key status"""
-    has_key = has_valid_api_key()
-    api_key = os.getenv("GEMINI_API_KEY", "") if has_key else None
+    """Return current agent configuration for UI settings"""
+    # Note: ElevenLabs agent is public, no API key needed on backend
     return JSONResponse({
-        "hasApiKey": has_key,
-        "apiKey": api_key,
         "config": AGENT_CONFIG,
         "systemPrompt": SYSTEM_PROMPT,
         "availableVoices": ["Puck", "Charon", "Kore", "Fenrir", "Aoede"],
@@ -216,384 +216,32 @@ async def serve_static(filename: str):
 
 
 # ============================================================================
-# WEBSOCKET ENDPOINT USING GENAI SDK
+# ELEVENLABS INTEGRATION NOTE
 # ============================================================================
-
-@app.websocket("/api/gemini-proxy")
-async def gemini_proxy(websocket: WebSocket):
-    """
-    WebSocket endpoint that bridges browser audio to Gemini via GenAI SDK.
-
-    - Receives audio/text from browser
-    - Streams to Gemini Live
-    - Streams back audio + input/output transcripts for real-time UI
-    """
-    print("🔌 WebSocket endpoint hit - accepting connection...")
-    await websocket.accept()
-    print("🔌 Client connected to proxy")
-
-    api_key = os.getenv("GEMINI_API_KEY", "")
-    if not api_key or api_key == "your_gemini_api_key_here":
-        print("❌ API key not configured")
-        await websocket.send_text(json.dumps({
-            "error": {"message": "API key not configured"}
-        }))
-        await websocket.close()
-        return
-
-    # Initialize GenAI client
-    client = genai.Client(api_key=api_key)
-
-    # Model tuned for fast, assistant-like audio
-    MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
-
-
-    # Queues: Browser -> Gemini, and Gemini -> Browser
-    audio_queue_input: asyncio.Queue = asyncio.Queue(maxsize=20)
-    audio_queue_output: asyncio.Queue = asyncio.Queue()
-
-    # Simple FSM tool (kept for compatibility; you can ignore if not needed)
-    update_session_state_tool = {
-        "function_declarations": [{
-            "name": "update_session_state",
-            "description": "Transition the user's session state based on their progress.",
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "next_state": {
-                        "type": "STRING",
-                        "enum": ["BREATHING", "LISTENING", "CLOSING"],
-                        "description": "The next state to transition to.",
-                    },
-                    "reason": {
-                        "type": "STRING",
-                        "description": "Why the transition is happening.",
-                    },
-                },
-                "required": ["next_state", "reason"],
-            },
-        }]
-    }
-
-    base_instruction = SYSTEM_PROMPT
-
-    # Language instruction
-    language = AGENT_CONFIG.get("language", "en")
-    if language == "hi":
-        language_instruction = """
-LANGUAGE HANDLING RULES (MANDATORY):
-
-Hindi has been explicitly selected by the user. You MUST follow these rules strictly:
-1. Interpret the user's speech as Hindi.
-2. Think in Hindi.
-3. Speak ONLY in Hindi.
-4. Use simple, clear everyday Hindi.
-5. Do NOT mix English words.
-"""
-    else:
-        language_instruction = """
-LANGUAGE HANDLING RULES (MANDATORY - ENGLISH ONLY):
-
-English is the selected language. You MUST follow these rules strictly:
-1. ALWAYS respond in English ONLY.
-2. Ignore any apparent language switching in the transcription.
-3. Your voice output MUST be 100% English words.
-4. If unsure what the user said, respond with a short, generic calming phrase in English.
-"""
-
-    tool_instruction = """
-CRITICAL INSTRUCTION:
-
-You have access to a tool called 'update_session_state'.
-You MAY call this tool when helpful, but your primary job is to respond quickly in audio.
-"""
-
-    config = {
-        "response_modalities": ["AUDIO"],
-        "system_instruction": base_instruction + language_instruction + tool_instruction,
-        "temperature": AGENT_CONFIG.get("temperature", 0.3),
-        "speech_config": {
-            "voice_config": {
-                "prebuilt_voice_config": {
-                    "voice_name": AGENT_CONFIG.get("voice", "Charon")
-                }
-            }
-            # # Enable streaming transcription both ways
-            # "input_audio_transcription": {},
-            # "output_audio_transcription": {},
-        },
-        "tools": [update_session_state_tool],
-    }
-
-    async def listen_from_client():
-        """Receives audio/text from Browser WebSocket and puts it into input queue"""
-        try:
-            while True:
-                data = await websocket.receive_text()
-                msg = json.loads(data)
-
-                # Keepalive
-                if msg.get("type") == "ping":
-                    await websocket.send_text(json.dumps({"type": "pong"}))
-                    continue
-
-                # Interrupt from frontend (user starts talking over agent)
-                if msg.get("type") == "interrupt":
-                    print("⛔ Interruption signal")
-                    # Clear output queue to stop playback
-                    while not audio_queue_output.empty():
-                        try:
-                            audio_queue_output.get_nowait()
-                            audio_queue_output.task_done()
-                        except Exception:
-                            break
-                    # Gemini Live will be interrupted server-side by new input
-                    continue
-
-                # Live config updates (e.g., language/voice)
-                if msg.get("type") == "configUpdate":
-                    config_data = msg.get("config", {})
-                    if "language" in config_data:
-                        AGENT_CONFIG["language"] = config_data["language"]
-                        print(f"🌐 Language updated to: {AGENT_CONFIG['language']}")
-                    if "voice" in config_data:
-                        AGENT_CONFIG["voice"] = config_data["voice"]
-                        print(f"🎙️ Voice updated to: {AGENT_CONFIG['voice']}")
-                    # Note: full config reapply would require a new session
-                    continue
-
-                # Ignore setup messages (backend already sets config)
-                if "setup" in msg:
-                    continue
-
-                # Audio input
-                if "realtimeInput" in msg:
-                    realtime_input = msg["realtimeInput"]
-                    if "mediaChunks" in realtime_input:
-                        for chunk in realtime_input["mediaChunks"]:
-                            if "data" in chunk:
-                                audio_bytes = base64.b64decode(chunk["data"])
-                                await audio_queue_input.put({
-                                    "type": "audio",
-                                    "data": audio_bytes,
-                                    "mime_type": "audio/pcm",
-                                })
-
-                # Text input (quick phrases etc.)
-                if "clientContent" in msg:
-                    client_content = msg["clientContent"]
-                    turns = client_content.get("turns", [])
-                    for turn in turns:
-                        parts = turn.get("parts", [])
-                        for part in parts:
-                            if "text" in part:
-                                print(f"📝 Received text from client: {part['text']}")
-                                await audio_queue_input.put({
-                                    "type": "text",
-                                    "text": part["text"],
-                                })
-        except WebSocketDisconnect:
-            print("⚠️ Client disconnected from WebSocket")
-        except Exception as e:
-            print(f"❌ Error in listen_from_client: {e}")
-        finally:
-            # Signal other tasks to stop
-            await audio_queue_input.put(None)
-
-    async def send_to_gemini(session):
-        """Sends audio/text from input queue to Gemini Session"""
-        try:
-            while True:
-                msg = await audio_queue_input.get()
-                if msg is None:
-                    break  # Exit signal
-
-                msg_type = msg.get("type", "audio")
-
-                if msg_type == "audio":
-                    # Stream audio chunk with minimal delay
-                    await session.send_realtime_input(
-                        audio={
-                            "data": msg["data"],
-                            "mime_type": msg.get("mime_type", "audio/pcm"),
-                        }
-                    )
-                elif msg_type == "text":
-                    # Text turns (e.g., quick buttons)
-                    print(f"📤 Sending text to Gemini: {msg['text']}")
-                    await session.send_client_content(
-                        turns=[{
-                            "role": "user",
-                            "parts": [{"text": msg["text"]}],
-                        }],
-                        turn_complete=True,
-                    )
-
-                audio_queue_input.task_done()
-        except Exception as e:
-            print(f"❌ Error in send_to_gemini: {e}")
-
-    async def receive_from_gemini(session):
-        """
-        Receives streaming responses from Gemini and:
-        - pushes audio bytes onto audio_queue_output
-        - sends user transcript (inputTranscript) to frontend
-        - sends agent transcript (outputTranscript) to frontend
-        - sends turnComplete / interrupted flags
-        """
-        try:
-            print("👂 Starting to listen for Gemini responses...")
-            async for response in session.receive():
-                sc = getattr(response, "server_content", None)
-
-                # Turn complete
-                if sc and getattr(sc, "turn_complete", False):
-                    print("✅ Gemini turn complete")
-                    await websocket.send_text(json.dumps({
-                        "serverContent": {"turnComplete": True}
-                    }))
-
-                # Interrupted
-                if sc and getattr(sc, "interrupted", False):
-                    print("⚡ Gemini interrupted")
-                    await websocket.send_text(json.dumps({
-                        "serverContent": {"interrupted": True}
-                    }))
-
-                # Model turn: audio + function calls
-                if sc and getattr(sc, "model_turn", None):
-                    for part in sc.model_turn.parts:
-                        # Audio bytes
-                        if getattr(part, "inline_data", None):
-                            data = part.inline_data.data
-                            if isinstance(data, bytes):
-                                print(f"🔊 Audio data received: {len(data)} bytes")
-                                await audio_queue_output.put(data)
-
-                        # Tool calls (state machine)
-                        if getattr(part, "function_call", None):
-                            fc = part.function_call
-                            print(f"🛠️ Tool Call detected: {fc.name}({fc.args})")
-                            if fc.name == "update_session_state":
-                                args = fc.args
-                                next_state = args.get("next_state")
-                                reason = args.get("reason")
-                                # Notify frontend of state change
-                                await websocket.send_text(json.dumps({
-                                    "type": "STATE_CHANGE",
-                                    "state": next_state,
-                                    "reason": reason,
-                                }))
-                                # Acknowledge tool to Gemini
-                                await session.send_tool_response(
-                                    function_responses=[{
-                                        "name": fc.name,
-                                        "response": {
-                                            "result": "success",
-                                            "info": f"State updated to {next_state}",
-                                        },
-                                    }]
-                                )
-
-                # User transcript (what user said) – stream to UI immediately
-                if sc and hasattr(sc, "input_transcription"):
-                    transcription = sc.input_transcription
-                    if transcription:
-                        input_text = getattr(transcription, "text", None) or str(transcription)
-                        if input_text:
-                            print(f"🎤 User said: {input_text}")
-                            await websocket.send_text(json.dumps({
-                                "serverContent": {"inputTranscript": input_text}
-                            }))
-
-                # Agent transcript (what model is saying) – stream subtitles
-                if sc and hasattr(sc, "output_transcription"):
-                    transcription = sc.output_transcription
-                    if transcription:
-                        output_text = getattr(transcription, "text", None) or str(transcription)
-                        if output_text:
-                            print(f"🤖 Agent said: {output_text}")
-                            await websocket.send_text(json.dumps({
-                                "serverContent": {"outputTranscript": output_text}
-                            }))
-
-                # Some SDK versions may put plain text here; you already handle transcripts above
-                if getattr(response, "text", None):
-                    # Not used for UI, since we rely on audio + transcripts
-                    pass
-
-        except Exception as e:
-            print(f"❌ Error in receive_from_gemini: {e}")
-            # Notify frontend of error
-            try:
-                await websocket.send_text(json.dumps({
-                    "error": {"message": str(e), "source": "gemini_receive"}
-                }))
-            except Exception:
-                pass
-        finally:
-            # Sentinel to stop sender
-            await audio_queue_output.put(None)
-
-    async def send_to_client():
-        """Reads from output queue and sends to Browser WebSocket"""
-        try:
-            while True:
-                audio_data = await audio_queue_output.get()
-                if audio_data is None:
-                    break
-
-                # Encode back to base64 for WebSocket
-                audio_b64 = base64.b64encode(audio_data).decode("utf-8")
-                await websocket.send_text(json.dumps({
-                    "serverContent": {
-                        "modelTurn": {
-                            "parts": [{
-                                "inlineData": {
-                                    "mimeType": "audio/pcm",
-                                    "data": audio_b64,
-                                }
-                            }]
-                        }
-                    }
-                }))
-                audio_queue_output.task_done()
-        except Exception as e:
-            print(f"❌ Error in send_to_client: {e}")
-
-    # Main connection loop
-    try:
-        print(f"🌐 Connecting to Gemini with model: {MODEL}")
-        async with client.aio.live.connect(model=MODEL, config=config) as session:
-            print("✅ Connected to Gemini Live API via GenAI SDK")
-
-            # Tell frontend that session is ready; it then starts sending audio
-            await websocket.send_text(json.dumps({"setupComplete": True}))
-
-            # Run all four tasks concurrently
-            if hasattr(asyncio, "TaskGroup"):
-                async with asyncio.TaskGroup() as tg:
-                    tg.create_task(listen_from_client())
-                    tg.create_task(send_to_gemini(session))
-                    tg.create_task(receive_from_gemini(session))
-                    tg.create_task(send_to_client())
-            else:
-                await asyncio.gather(
-                    listen_from_client(),
-                    send_to_gemini(session),
-                    receive_from_gemini(session),
-                    send_to_client(),
-                )
-    except Exception as e:
-        print(f"❌ Connection error: {e}")
-        import traceback
-        traceback.print_exc()
-    finally:
-        print("🧹 Cleaning up connection")
-        try:
-            await websocket.close()
-        except Exception:
-            pass
+# 
+# The ElevenLabs Conversational AI SDK handles AI conversation directly from
+# the browser. No backend proxy is needed! The frontend connects directly to
+# ElevenLabs using the agent ID.
+#
+# The backend now only serves:
+# - Static files (index.html, app.js, styles.css, etc.)
+# - Configuration endpoints (/api/config)
+#
+# If you need to make your agent private (require authentication), you can
+# add a signed URL endpoint:
+#
+# @app.post("/api/elevenlabs-signed-url")
+# async def get_signed_url():
+#     import httpx
+#     ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
+#     AGENT_ID = "agent_0601kcsdk37cf7yvyykj7434dj5v"
+#     async with httpx.AsyncClient() as client:
+#         response = await client.get(
+#             f"https://api.elevenlabs.io/v1/convai/conversation/get-signed-url?agent_id={AGENT_ID}",
+#             headers={"xi-api-key": ELEVENLABS_API_KEY}
+#         )
+#         return response.json()
+# ============================================================================
 
 
 # ============================================================================
@@ -602,27 +250,26 @@ You MAY call this tool when helpful, but your primary job is to respond quickly 
 
 def print_banner():
     port = int(os.getenv("PORT", 3000))
-    has_key = has_valid_api_key()
     banner = f"""
 ╔═══════════════════════════════════════════════════════════╗
 ║                                                           ║
 ║                 SOMATIC VOICE AGENT                       ║
+║            Powered by ElevenLabs Conversational AI        ║
 ║                                                           ║
 ║  Server: http://localhost:{port:<4}                            ║
-║  API Key: {'✓ Configured' if has_key else 'X Missing - add to .env':<35}║
+║  Agent ID: agent_0601kcsdk37cf7yvyykj7434dj5v             ║
 ║                                                           ║
 ║  Ready for demo day!                                      ║
 ║                                                           ║
 ╚═══════════════════════════════════════════════════════════╝
 
 Quick Test:
-  - Say "hi" or "hello" → it should greet you back immediately.
-  - Say "I'm stressed out" → it should shift into calming guidance.
+  - Click "Start Session" to connect to ElevenLabs
+  - Say "hi" or "hello" → agent should greet you back
+  - Say "I'm stressed out" → agent provides calming guidance
 
-Live Controls (frontend):
-  • Voice Speed
-  • Response Style (grounding/directive/gentle)
-  • Voice Selection (Puck/Charon/Kore/Fenrir/Aoede)
+Note: The frontend connects directly to ElevenLabs.
+      Backend serves static files only.
 """
     try:
         print(banner.encode("utf-8", errors="replace").decode("utf-8"))

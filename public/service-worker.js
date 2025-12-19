@@ -3,15 +3,12 @@
  * Enables offline functionality and faster loading
  */
 
-const CACHE_NAME = 'somatic-voice-agent-v8';
+const CACHE_NAME = 'somatic-voice-agent-v10';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
     '/styles.css',
     '/app.js',
-    '/audio-processor.js',
-    '/vad-worker.js',
-    '/silero_vad.onnx',
     '/somatic-scripts.json',
     '/manifest.json'
 ];

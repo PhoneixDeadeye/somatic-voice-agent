@@ -25,7 +25,11 @@
         rel="stylesheet">
 
     <!-- Favicon & Apple Touch Icons -->
-    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+    <!-- ElevenLabs Conversational AI Client SDK -->
+    <!-- LiveKit client is required by @11labs/client for WebRTC support -->
+    <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.6.2/dist/livekit-client.umd.min.js"></script>
+    <!-- UMD bundle which exposes 'client' global with Conversation class -->
+    <script src="https://cdn.jsdelivr.net/npm/@11labs/client@0.2.0/dist/lib.umd.js"></script>
     <link rel="icon"
         href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌿</text></svg>">
     <link rel="apple-touch-icon"
@@ -33,9 +37,11 @@
 </head>
 
 <body>
-    <!-- Microphone Permission Pre-Check Modal -->
-    <div class="system-check-modal" id="systemCheckModal" style="display: none;">
+    <!-- System Check Modal Overlay -->
+    <div class="system-check-overlay hidden" id="systemCheckOverlay" style="display: none;">
         <div class="system-check-card">
+            <div aria-live="polite" aria-atomic="true" class="sr-only" id="statusAnnouncer"></div>
+            <div aria-live="assertive" aria-atomic="true" class="sr-only" id="alertAnnouncer"></div>
             <div class="system-check-icon">🎙️</div>
             <h2>System Check</h2>
             <p>Let's make sure everything is working before we begin</p>
@@ -78,6 +84,7 @@
 
     <!-- Ambient Background with Color Breathing -->
     <div class="ambient-bg" id="ambientBg">
+
         <div class="gradient-orb orb-1"></div>
         <div class="gradient-orb orb-2"></div>
         <div class="gradient-orb orb-3"></div>
@@ -154,10 +161,6 @@
                 <div class="summary-row">
                     <span class="summary-label">Style</span>
                     <span class="summary-value" id="summaryStyle">Grounding</span>
-                </div>
-                <div class="summary-row">
-                    <span class="summary-label">Breathing</span>
-                    <span class="summary-value" id="summaryBreathing">4-7-8</span>
                 </div>
                 <div class="summary-row">
                     <span class="summary-label">Script</span>
@@ -325,8 +328,8 @@
 
                     <!-- Connection Quality -->
                     <div class="connection-quality" id="connectionQuality" style="display: none;"
-                        title="Connection quality">
-                        <div class="signal-bars">
+                        title="Connection quality" role="img" aria-label="Connection quality">
+                        <div class="signal-bars" aria-hidden="true">
                             <div class="bar bar-1"></div>
                             <div class="bar bar-2"></div>
                             <div class="bar bar-3"></div>
@@ -337,10 +340,20 @@
                         <span class="latency-dot"></span>
                         <span class="latency-text" id="latency">--</span>
                     </div>
-                    <div class="status-badge" id="statusIndicator" role="status" aria-live="polite">
-                        <span class="status-dot"></span>
+                    <!-- Add near status badge -->
+                    <div class="session-duration" id="sessionDuration"
+                        style="display: none; align-items: center; gap: 6px; padding: 6px 12px; background: var(--bg-card); border-radius: 20px; border: 1px solid var(--glass-border); font-size: 0.85rem; color: var(--text-secondary); margin-right: 8px;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <polyline points="12 6 12 12 16 14"></polyline>
+                        </svg>
+                        <span id="durationText">00:00</span>
+                    </div>
+                    <div class="status-badge" id="statusIndicator" role="status" aria-live="polite" aria-atomic="true">
+                        <span class="status-dot" aria-hidden="true"></span>
                         <span class="status-text">Ready</span>
-                        <span class="status-ring"></span>
+                        <span class="status-ring" aria-hidden="true"></span>
                     </div>
                 </div>
             </header>
@@ -348,6 +361,12 @@
             <!-- Hero Section with Main Action -->
             <section class="hero-section">
                 <div class="visualization-container">
+                    <!-- Added Heading -->
+                    <div class="hero-heading-container">
+                        <h2 class="hero-heading" data-i18n="ready_to_begin">Whenever you're ready</h2>
+                        <p class="hero-subheading" data-i18n="take_moment"></p>
+                    </div>
+
                     <canvas id="visualizer"></canvas>
 
                     <!-- Breathing Rings -->
@@ -360,8 +379,20 @@
                     </div>
 
                     <!-- Main Action Button - Simplified CTA with pulsating animation -->
+                    <!-- Add speaking indicator above mic button -->
+                    <div class="speaking-indicator" id="speakingIndicator" style="display: none;">
+                        <div class="sound-wave">
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                        </div>
+                        <span class="speaking-text">Soma is speaking...</span>
+                    </div>
+
                     <button class="main-button cta-button" id="talkButton" aria-label="Start voice session"
-                        aria-pressed="false" role="button">
+                        aria-pressed="false" aria-describedby="sessionInstructions" role="button">
                         <div class="button-pulse-ring"></div>
                         <div class="button-pulse-ring delay-1"></div>
                         <div class="button-pulse-ring delay-2"></div>
@@ -379,6 +410,30 @@
                             </svg>
                         </div>
                     </button>
+
+                    <!-- Pause/Resume button - shown during active session -->
+                    <button class="pause-session-btn" id="pauseSession" aria-label="Pause session">
+                        <svg class="pause-icon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                            <rect x="6" y="4" width="4" height="16"></rect>
+                            <rect x="14" y="4" width="4" height="16"></rect>
+                        </svg>
+                        <svg class="play-icon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"
+                            style="display: none;">
+                            <path d="M8 5v14l11-7z"></path>
+                        </svg>
+                    </button>
+
+                    <div id="sessionInstructions" class="sr-only">
+                        Press to start a calming voice session. The microphone will activate and listen to your
+                        concerns.
+                    </div>
+
+                    <!-- Moved Prompt Here -->
+                    <div class="hero-prompt" id="heroPrompt">
+                        <div class="prompt-content">
+                            <p>You can speak.</p>
+                        </div>
+                    </div>
                 </div>
 
 
@@ -415,34 +470,58 @@
                     </button>
                 </div>
 
-                <!-- Ambient Sound Selector -->
-                <div class="ambient-sounds" id="ambientSounds" style="display: none;">
-                    <span class="ambient-label">Ambient:</span>
-                    <button class="ambient-btn active" data-sound="none">Off</button>
-                    <button class="ambient-btn" data-sound="rain">🌧️ Rain</button>
-                    <button class="ambient-btn" data-sound="ocean">🌊 Ocean</button>
-                    <button class="ambient-btn" data-sound="forest">🌲 Forest</button>
-                    <div class="ambient-volume">
-                        <input type="range" id="ambientVolume" min="0" max="100" value="30" aria-label="Ambient volume">
+                <!-- Ambient Sound Selector - Enhanced with Individual Volumes -->
+                <!-- Ideally this would be in the sidebar or a modal for detailed control, 
+                     but keeping it here for now as per request structure, 
+                     though "settings sidebar optimization" suggests moving it? 
+                     User said: "Settings sidebar optimization... Include 2-3 word helper text under each option".
+                     And "Sound design integration... Add volume slider next to each ambient option". 
+                     I will refactor this block to support the request closer to the main UI or Sidebar.
+                     Given the layout, I'll update this block to meet the requirements.
+                -->
+                <div class="ambient-sounds enhanced" id="ambientSounds" style="display: none;">
+                    <span class="ambient-label">Soundscapes</span>
+
+                    <div class="ambient-track">
+                        <button class="ambient-btn" data-sound="rain"><span class="track-icon">🌧️</span> Rain</button>
+                        <input type="range" class="track-volume" data-sound="rain" min="0" max="100" value="0"
+                            title="Rain Volume">
                     </div>
+
+                    <div class="ambient-track">
+                        <button class="ambient-btn" data-sound="ocean"><span class="track-icon">🌊</span> Ocean</button>
+                        <input type="range" class="track-volume" data-sound="ocean" min="0" max="100" value="0"
+                            title="Ocean Volume">
+                    </div>
+
+                    <div class="ambient-track">
+                        <button class="ambient-btn" data-sound="forest"><span class="track-icon">🌲</span>
+                            Forest</button>
+                        <input type="range" class="track-volume" data-sound="forest" min="0" max="100" value="0"
+                            title="Forest Volume">
+                    </div>
+
+                    <!-- Global/Master or crossfade logic will be handled in JS -->
                 </div>
             </section>
 
             <!-- Transcript Section -->
-            <section class="transcript-section" id="transcriptSection">
+            <section class="transcript-section" id="transcriptSection" aria-label="Conversation history"
+                aria-live="polite" aria-relevant="additions">
                 <div class="transcript-header">
                     <div class="transcript-title">
-                        <div class="title-icon">
+                        <div class="title-icon" aria-hidden="true">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
                                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                             </svg>
                         </div>
-                        <h2>Conversation</h2>
-                        <span class="message-count" id="messageCount"></span>
+                        <h2 id="transcriptHeading">Conversation</h2>
+                        <span class="message-count" id="messageCount" aria-label="message count"></span>
                     </div>
                     <div class="transcript-actions">
-                        <button class="icon-btn" id="expandTranscript" title="Expand conversation">
+                        <button class="icon-btn" id="expandTranscript" title="Expand conversation"
+                            aria-label="Expand conversation to full screen" aria-expanded="false">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2">
                                 <polyline points="15 3 21 3 21 9"></polyline>
@@ -462,7 +541,7 @@
                         </button>
                     </div>
                 </div>
-                <div class="transcript-body" id="transcript">
+                <div class="transcript-body" id="transcript" role="log" aria-labelledby="transcriptHeading">
                     <div class="transcript-empty">
                         <div class="empty-visual">
                             <div class="empty-rings">
@@ -474,14 +553,16 @@
                         <p id="emptyPlaceholder" class="empty-placeholder">Silence is okay...</p>
                         <span class="empty-hint">Start a session to begin your calming journey</span>
 
-                        <!-- Prompt moved here from hero section -->
-                        <div class="empty-prompt">
-                            <div class="prompt-icon">💬</div>
-                            <div class="prompt-content">
-                                <p>Try saying: <em>"I'm freaking out. I have too much to do."</em></p>
-                            </div>
-                        </div>
+                        <!-- Prompt moved to hero section -->
                     </div>
+                    <!-- Add scroll button -->
+                    <button class="scroll-to-top-btn" id="scrollToTop" aria-label="Scroll to top of conversation"
+                        style="display: none;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <polyline points="18 15 12 9 6 15"></polyline>
+                        </svg>
+                    </button>
                 </div>
                 <div class="transcript-footer" id="transcriptFooter">
                     <div class="typing-indicator" id="typingIndicator">
@@ -496,8 +577,10 @@
 
         <!-- Settings Sidebar -->
         <aside class="settings-sidebar" id="controlPanel">
-            <button class="sidebar-toggle" id="collapseBtn" aria-label="Toggle Settings">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <button class="sidebar-toggle" id="collapseBtn" aria-label="Collapse settings sidebar" aria-expanded="true"
+                aria-controls="controlPanel">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    aria-hidden="true">
                     <polyline points="15 18 9 12 15 6"></polyline>
                 </svg>
             </button>
@@ -505,90 +588,44 @@
             <div class="sidebar-content">
                 <div class="sidebar-header">
                     <h2>Settings</h2>
-                    <span class="sidebar-subtitle">Customize your experience</span>
+                    <span class="sidebar-subtitle">Choose what feels supportive right now</span>
                 </div>
 
-                <!-- Voice Selection -->
+                <!-- Session context note -->
+                <p class="session-context-note">These settings apply to this session.</p>
+
+                <!-- Voice Gender Selection -->
                 <div class="setting-card">
                     <div class="setting-header">
-                        <span class="setting-icon">🎙️</span>
+                        <span class="setting-icon">👤</span>
                         <label>Voice</label>
                     </div>
-                    <div class="voice-grid">
-                        <button class="voice-option active" data-voice="Puck">
-                            <span class="voice-name">Puck</span>
-                            <span class="voice-desc">Warm & Friendly</span>
-                            <button class="voice-preview-btn" data-voice="Puck" title="Preview voice"
-                                aria-label="Preview Puck voice">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M8 5v14l11-7z" />
-                                </svg>
-                            </button>
+                    <span class="setting-helper">You can change this anytime.</span>
+                    <div class="gender-options" role="radiogroup" aria-label="Select voice gender">
+                        <button class="gender-option active" data-gender="male" role="radio" aria-checked="true"
+                            aria-label="Male voice">
+                            <span class="gender-name">Male</span>
                         </button>
-                        <button class="voice-option" data-voice="Charon">
-                            <span class="voice-name">Charon</span>
-                            <span class="voice-desc">Deep & Calm</span>
-                            <button class="voice-preview-btn" data-voice="Charon" title="Preview voice"
-                                aria-label="Preview Charon voice">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M8 5v14l11-7z" />
-                                </svg>
-                            </button>
-                        </button>
-                        <button class="voice-option" data-voice="Kore">
-                            <span class="voice-name">Kore</span>
-                            <span class="voice-desc">Soft & Gentle</span>
-                            <button class="voice-preview-btn" data-voice="Kore" title="Preview voice"
-                                aria-label="Preview Kore voice">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M8 5v14l11-7z" />
-                                </svg>
-                            </button>
-                        </button>
-                        <button class="voice-option" data-voice="Fenrir">
-                            <span class="voice-name">Fenrir</span>
-                            <span class="voice-desc">Strong & Grounding</span>
-                            <button class="voice-preview-btn" data-voice="Fenrir" title="Preview voice"
-                                aria-label="Preview Fenrir voice">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M8 5v14l11-7z" />
-                                </svg>
-                            </button>
-                        </button>
-                        <button class="voice-option" data-voice="Aoede">
-                            <span class="voice-name">Aoede</span>
-                            <span class="voice-desc">Musical & Soothing</span>
-                            <button class="voice-preview-btn" data-voice="Aoede" title="Preview voice"
-                                aria-label="Preview Aoede voice">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M8 5v14l11-7z" />
-                                </svg>
-                            </button>
+                        <button class="gender-option" data-gender="female" role="radio" aria-checked="false"
+                            aria-label="Female voice">
+                            <span class="gender-name">Female</span>
                         </button>
                     </div>
-                    <!-- Hidden select for JS compatibility -->
-                    <select id="voiceSelect" style="display: none;">
-                        <option value="Puck">Puck</option>
-                        <option value="Charon">Charon</option>
-                        <option value="Kore">Kore</option>
-                        <option value="Fenrir">Fenrir</option>
-                        <option value="Aoede">Aoede</option>
-                    </select>
                 </div>
 
                 <!-- Language Selection -->
                 <div class="setting-card">
                     <div class="setting-header">
-                        <span class="setting-icon">🌐</span>
-                        <label>Language</label>
+                        <span class="setting-icon">💬</span>
+                        <label>Speak with me in</label>
                     </div>
-                    <div class="language-options">
-                        <button class="language-option active" data-language="en">
-                            <span class="lang-flag">🇬🇧</span>
+                    <div class="language-options" role="radiogroup" aria-label="Select language">
+                        <button class="language-option active" data-language="en" role="radio" aria-checked="true"
+                            aria-label="English language">
                             <span class="lang-name">English</span>
                         </button>
-                        <button class="language-option" data-language="hi">
-                            <span class="lang-flag">🇮🇳</span>
+                        <button class="language-option" data-language="hi" role="radio" aria-checked="false"
+                            aria-label="Hindi language">
                             <span class="lang-name">हिंदी</span>
                         </button>
                     </div>
@@ -599,94 +636,31 @@
                     </select>
                 </div>
 
-                <!-- Breathing Mode Selector (moved from center) -->
+                <!-- Breathing Intent Selector - CALM as default -->
                 <div class="setting-card">
                     <div class="setting-header">
-                        <span class="setting-icon">🫁</span>
-                        <label>Breathing Pattern</label>
+                        <span class="setting-icon">🌬️</span>
+                        <label>What do you need right now?</label>
                     </div>
-                    <div class="breathing-modes" id="breathingModes" role="radiogroup" aria-label="Breathing technique">
-                        <button class="breathing-mode active" data-mode="478" role="radio" aria-checked="true">
-                            <span class="mode-icon">🌙</span>
-                            <span class="mode-pattern">4-7-8</span>
-                            <span class="mode-name">Relaxing</span>
+                    <div class="intent-selector" id="breathingSelector" role="radiogroup"
+                        aria-label="Select breathing pattern">
+                        <button class="intent-btn" data-mode="478" role="radio" aria-checked="false"
+                            aria-label="Sleep breathing pattern, 4-7-8 rhythm">
+                            <span class="intent-icon">🌙</span>
+                            <span class="intent-name" data-i18n="breathing_sleep">Sleep</span>
+                            <span class="intent-desc">Slow • Settling</span>
                         </button>
-                        <button class="breathing-mode" data-mode="box" role="radio" aria-checked="false">
-                            <span class="mode-icon">◻️</span>
-                            <span class="mode-pattern">4-4-4-4</span>
-                            <span class="mode-name">Box</span>
+                        <button class="intent-btn" data-mode="box" role="radio" aria-checked="false"
+                            aria-label="Focus breathing pattern, box rhythm">
+                            <span class="intent-icon">🎯</span>
+                            <span class="intent-name" data-i18n="breathing_focus">Focus</span>
+                            <span class="intent-desc">Steady • Clear</span>
                         </button>
-                        <button class="breathing-mode" data-mode="coherent" role="radio" aria-checked="false">
-                            <span class="mode-icon">〰️</span>
-                            <span class="mode-pattern">5-5</span>
-                            <span class="mode-name">Coherent</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Speed Control -->
-                <div class="setting-card">
-                    <div class="setting-header">
-                        <span class="setting-icon">⏱️</span>
-                        <label>Speaking Speed</label>
-                        <span class="setting-value" id="speedValue">0.85x</span>
-                    </div>
-                    <div class="slider-container">
-                        <input type="range" id="speedSlider" min="0.5" max="1.5" step="0.05" value="0.85">
-                        <div class="slider-labels">
-                            <span>Slower</span>
-                            <span>Faster</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Style Selection -->
-                <div class="setting-card">
-                    <div class="setting-header">
-                        <span class="setting-icon">✨</span>
-                        <label>Guidance Style</label>
-                    </div>
-                    <div class="style-tabs">
-                        <button class="style-tab style-chip active" data-style="grounding">
-                            <span class="tab-icon">🌱</span>
-                            <span class="tab-label">Grounding</span>
-                            <span class="tab-visual">🌳</span>
-                        </button>
-                        <button class="style-tab style-chip" data-style="directive">
-                            <span class="tab-icon">🎯</span>
-                            <span class="tab-label">Directive</span>
-                            <span class="tab-visual">🧭</span>
-                        </button>
-                        <button class="style-tab style-chip" data-style="gentle">
-                            <span class="tab-icon">🕊️</span>
-                            <span class="tab-label">Gentle</span>
-                            <span class="tab-visual">☁️</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Quick Actions -->
-                <div class="setting-card">
-                    <div class="setting-header">
-                        <span class="setting-icon">⚡</span>
-                        <label>Quick Actions</label>
-                    </div>
-                    <div class="quick-actions-grid">
-                        <button class="quick-btn" id="slower20">
-                            <span class="qb-icon">🐢</span>
-                            <span class="qb-text">Slower</span>
-                        </button>
-                        <button class="quick-btn" id="deeperVoice">
-                            <span class="qb-icon">🔊</span>
-                            <span class="qb-text">Deep Voice</span>
-                        </button>
-                        <button class="quick-btn" id="moreGrounding">
-                            <span class="qb-icon">🌿</span>
-                            <span class="qb-text">Ground</span>
-                        </button>
-                        <button class="quick-btn" id="resetAll">
-                            <span class="qb-icon">↺</span>
-                            <span class="qb-text">Reset</span>
+                        <button class="intent-btn active" data-mode="coherent" role="radio" aria-checked="true"
+                            aria-label="Calm breathing pattern, coherent rhythm">
+                            <span class="intent-icon">🌊</span>
+                            <span class="intent-name" data-i18n="breathing_calm">Calm</span>
+                            <span class="intent-desc">Gentle • Grounding</span>
                         </button>
                     </div>
                 </div>
@@ -726,6 +700,131 @@
             <div class="modal-icon">⚠️</div>
             <h3>Configuration Required</h3>
             <p id="errorMessage">Please configure your API key to continue.</p>
+            <!-- Accessibility Settings Modal -->
+            <div class="accessibility-modal" id="accessibilityModal" role="dialog" aria-labelledby="accessibilityTitle"
+                aria-describedby="accessibilityDescription" aria-modal="true" hidden>
+
+                <div class="modal-overlay" aria-hidden="true"></div>
+
+                <div class="modal-content">
+                    <!-- Header with close button -->
+                    <header class="modal-header">
+                        <div class="modal-title-group">
+                            <span class="modal-icon" aria-hidden="true">♿</span>
+                            <h2 id="accessibilityTitle">Accessibility Settings</h2>
+                        </div>
+                        <button class="modal-close" id="accessibilityClose" aria-label="Close accessibility settings"
+                            type="button">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2" aria-hidden="true">
+                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                        </button>
+                    </header>
+
+                    <p id="accessibilityDescription" class="sr-only">
+                        Adjust visual appearance, text size, and animation preferences for better accessibility
+                    </p>
+
+                    <div class="modal-body">
+                        <!-- Visual Appearance Section -->
+                        <section class="accessibility-section" aria-labelledby="visualLabel">
+                            <h3 id="visualLabel">Visual appearance</h3>
+
+                            <fieldset class="theme-toggle-group" role="radiogroup" aria-labelledby="visualLabel">
+                                <legend class="sr-only">Select color theme</legend>
+
+                                <button class="theme-option" data-theme="dark" role="radio" aria-checked="true"
+                                    aria-label="Dark mode - Dark background with light text">
+                                    <span class="theme-icon" aria-hidden="true">🌙</span>
+                                    <span class="theme-label">Dark</span>
+                                </button>
+
+                                <button class="theme-option" data-theme="light" role="radio" aria-checked="false"
+                                    aria-label="Light mode - Light background with dark text">
+                                    <span class="theme-icon" aria-hidden="true">☀️</span>
+                                    <span class="theme-label">Light</span>
+                                </button>
+                            </fieldset>
+                        </section>
+
+                        <!-- Text Size Section -->
+                        <section class="accessibility-section" aria-labelledby="textSizeLabel">
+                            <h3 id="textSizeLabel">Text size</h3>
+
+                            <div class="text-size-controls" role="group" aria-labelledby="textSizeLabel"
+                                aria-describedby="textSizeHint">
+
+                                <button class="text-size-btn" data-size="small" aria-label="Small text size"
+                                    aria-pressed="false">
+                                    <span aria-hidden="true">A</span>
+                                </button>
+
+                                <button class="text-size-btn active" data-size="medium"
+                                    aria-label="Medium text size - default" aria-pressed="true">
+                                    <span aria-hidden="true">A</span>
+                                </button>
+
+                                <button class="text-size-btn" data-size="large" aria-label="Large text size"
+                                    aria-pressed="false">
+                                    <span aria-hidden="true">A</span>
+                                </button>
+                            </div>
+
+                            <p id="textSizeHint" class="setting-hint">
+                                Changes base text size throughout the app
+                            </p>
+                        </section>
+
+                        <!-- Increase Visibility Toggle -->
+                        <section class="accessibility-section">
+                            <div class="toggle-setting">
+                                <div class="toggle-info">
+                                    <label for="visibilityToggle" id="visibilityLabel">
+                                        Increase visibility
+                                    </label>
+                                    <p class="toggle-description">
+                                        Enhances contrast and reduces transparency
+                                    </p>
+                                </div>
+
+                                <button class="toggle-switch" id="visibilityToggle" role="switch" aria-checked="false"
+                                    aria-labelledby="visibilityLabel" type="button">
+                                    <span class="toggle-track">
+                                        <span class="toggle-thumb"></span>
+                                    </span>
+                                </button>
+                            </div>
+                        </section>
+
+                        <!-- Minimize Animations Toggle -->
+                        <section class="accessibility-section">
+                            <div class="toggle-setting">
+                                <div class="toggle-info">
+                                    <label for="animationsToggle" id="animationsLabel">
+                                        Minimize animations
+                                    </label>
+                                    <p class="toggle-description">
+                                        Reduces motion for sensitive users
+                                    </p>
+                                </div>
+
+                                <button class="toggle-switch" id="animationsToggle" role="switch" aria-checked="false"
+                                    aria-labelledby="animationsLabel" aria-describedby="animationsHint" type="button">
+                                    <span class="toggle-track">
+                                        <span class="toggle-thumb"></span>
+                                    </span>
+                                </button>
+                            </div>
+                            <p id="animationsHint" class="sr-only">
+                                Respects system prefers-reduced-motion setting
+                            </p>
+                        </section>
+                    </div>
+                </div>
+            </div>
+
             <button class="modal-btn"
                 onclick="document.getElementById('errorModal').classList.remove('show', 'active')">
                 Got it
@@ -849,7 +948,8 @@
         <div class="chime-icon">🔔</div>
     </div>
 
-    <script src="app.js?v=4.0"></script>
+    <script src="i18n.js"></script>
+    <script src="app.js?v=5.4"></script>
 </body>
 
 </html>
